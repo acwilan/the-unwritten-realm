@@ -35,7 +35,7 @@ struct ContentView: View {
             if let campaign = session.campaign { JournalView(campaign: campaign) }
         }
         .sheet(isPresented: $showingCampaignDescription) {
-            CampaignDescriptionView()
+            if let campaign = session.campaign { CampaignDescriptionView(language: campaign.language) }
         }
         .sheet(isPresented: $showingVoiceSettings) {
             VoiceSettingsView(speech: speech)
@@ -138,7 +138,7 @@ struct ContentView: View {
                             }
                         }
                         ForEach(campaign.recentTurns) { entry in
-                            MessageBubble(entry: entry, speech: speech)
+                            MessageBubble(entry: entry, speech: speech, campaignLanguage: campaign.language)
                         }
                         if session.isProcessing {
                             HStack { ProgressView(); Text("The Dungeon Master is thinking…").foregroundStyle(.secondary) }.padding()
@@ -447,7 +447,7 @@ private struct CampaignIntroView: View {
                     }
 
                     Button {
-                        speech.speak(text: introductionVoiceover, speakerName: "Dungeon Master", language: language)
+                        speech.speak(text: introductionVoiceover, speakerName: "Dungeon Master", language: campaign.language)
                     } label: {
                         Label("Read aloud", systemImage: "speaker.wave.2.fill")
                             .frame(maxWidth: .infinity)
@@ -477,9 +477,9 @@ private struct CampaignIntroView: View {
     }
 
     private var introductionVoiceover: String {
-        let setting = AppLocalization.string("The Unwritten Realm is a rain-soaked frontier where old magic has gone quiet, but never truly disappeared. Villages cling to the edges of forests, forgotten roads lead to sealed ruins, and every person you meet has a reason to keep part of the truth hidden.", language: language)
-        let story = AppLocalization.string("In the village of Larkspur, a vanished duke left behind a map, a crescent-marked coin, and rumors of the Sunken Vault beneath the hill.", language: language)
-        let opening = campaign.recentTurns.first?.text ?? AppLocalization.string("Your story begins tonight.", language: language)
+        let setting = AppLocalization.string("The Unwritten Realm is a rain-soaked frontier where old magic has gone quiet, but never truly disappeared. Villages cling to the edges of forests, forgotten roads lead to sealed ruins, and every person you meet has a reason to keep part of the truth hidden.", language: campaign.language)
+        let story = AppLocalization.string("In the village of Larkspur, a vanished duke left behind a map, a crescent-marked coin, and rumors of the Sunken Vault beneath the hill.", language: campaign.language)
+        let opening = campaign.recentTurns.first?.text ?? AppLocalization.string("Your story begins tonight.", language: campaign.language)
         return "\(setting) \(story) \(opening)"
     }
 }
@@ -513,8 +513,8 @@ private struct VoiceSettingsView: View {
 }
 
 private struct CampaignDescriptionView: View {
+    let language: AppLanguage
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.appLanguage) private var language
     @StateObject private var speech = SpeechService()
 
     var body: some View {
@@ -580,6 +580,7 @@ private struct IntroSection: View {
 private struct MessageBubble: View {
     let entry: ConversationEntry
     @ObservedObject var speech: SpeechService
+    let campaignLanguage: AppLanguage
     @Environment(\.appLanguage) private var language
 
     var body: some View {
@@ -593,7 +594,7 @@ private struct MessageBubble: View {
                     Spacer(minLength: 8)
                     if entry.speaker != .player {
                         Button {
-                            speech.toggle(entry, language: language)
+                            speech.toggle(entry, language: campaignLanguage)
                         } label: {
                             Image(systemName: speech.isSpeaking(entry) ? "stop.fill" : "speaker.wave.2.fill")
                                 .font(.caption)
@@ -627,7 +628,12 @@ private struct JournalView: View {
                     ForEach(Attribute.allCases, id: \.self) { attribute in LabeledContent(attribute.localizedDisplayName(in: language), value: "\(campaign.player.attributes[attribute, default: 0]) (\(campaign.player.modifier(for: attribute) >= 0 ? "+" : "")\(campaign.player.modifier(for: attribute)))") }
                 }
                 Section("Inventory") {
-                    ForEach(campaign.player.inventory) { item in VStack(alignment: .leading) { Text(item.name); Text(item.description).font(.caption).foregroundStyle(.secondary) } }
+                    ForEach(campaign.player.inventory) { item in
+                        VStack(alignment: .leading) {
+                            Text(item.name)
+                            Text(item.description(in: campaign.language)).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
                 }
                 if let quest = campaign.activeQuest { Section("Quest") { Text(quest.title).font(.headline); Text(quest.objective); Text(quest.summary).font(.caption).foregroundStyle(.secondary) } }
                 Section("Current location") { Text(campaign.currentLocation?.name ?? AppLocalization.string("Unknown", language: language)); Text(AppLocalization.format("%@ minutes elapsed", language: language, String(campaign.minutesElapsed))).font(.caption).foregroundStyle(.secondary) }

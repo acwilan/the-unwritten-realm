@@ -239,3 +239,5 @@
 "The world shifts around your choice. %@" = "El mundo cambia alrededor de tu decisión. %@";
 "I couldn't understand that attempt. Try describing what you want to do in a little more detail." = "No pude entender ese intento. Describe con un poco más de detalle qué quieres hacer.";
 "The turn played, but the campaign could not be saved." = "El turno se jugó, pero no se pudo guardar la campaña.";
+
+"A campaign item." = "Un objeto de la campaña.";

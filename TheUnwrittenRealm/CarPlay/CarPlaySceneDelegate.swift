@@ -154,20 +154,29 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
     private func showCampaignIntro() {
         guard let campaign = session?.campaign else { return }
-        let description = "The Unwritten Realm is a rain-soaked frontier where old magic has gone quiet, but never truly disappeared. In Larkspur, a vanished duke left behind a map, a crescent-marked coin, and rumors of the Sunken Vault beneath the hill."
-        let opening = campaign.recentTurns.first?.text ?? "Your story begins tonight."
+        let setting = AppLocalization.string(
+            "The Unwritten Realm is a rain-soaked frontier where old magic has gone quiet, but never truly disappeared. Villages cling to the edges of forests, forgotten roads lead to sealed ruins, and every person you meet has a reason to keep part of the truth hidden.",
+            language: campaign.language
+        )
+        let story = AppLocalization.string(
+            "In the village of Larkspur, a vanished duke left behind a map, a crescent-marked coin, and rumors of the Sunken Vault beneath the hill.",
+            language: campaign.language
+        )
+        let description = "\(setting) \(story)"
+        let opening = campaign.recentTurns.first?.text
+            ?? AppLocalization.string("Your story begins tonight.", language: campaign.language)
         let start = newItem("Start", detail: "Begin the first chapter.", icon: "play.fill") { [weak self] in
             self?.showStory(readLatest: true)
         }
         let repeatReading = newItem("Repeat read aloud", detail: "Hear the campaign description and opening scene again.", icon: "speaker.wave.2.fill") { [weak self] in
-            self?.speech.speak(text: "\(description) \(opening)", speakerName: "Dungeon Master")
+            self?.speech.speak(text: "\(description) \(opening)", speakerName: "Dungeon Master", language: campaign.language)
         }
         let template = listTemplate(title: campaign.title, sections: [
             section([CPListItem(text: "Campaign", detailText: description, image: UIImage(systemName: "globe.americas.fill"))], header: "The setting"),
             section([CPListItem(text: "Opening scene", detailText: opening, image: UIImage(systemName: "text.bubble.fill"))], header: "Your story"),
             section([repeatReading, start], header: nil)
         ])
-        speech.speak(text: description, speakerName: "Dungeon Master")
+        speech.speak(text: description, speakerName: "Dungeon Master", language: campaign.language)
         interfaceController?.setRootTemplate(template, animated: true, completion: nil)
     }
 
@@ -185,7 +194,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             image: UIImage(systemName: "moon.stars.fill")
         )
         dmItem.handler = { [weak self] _, completion in
-            if let latest { self?.speech.speak(text: latest.text, speakerName: latest.speakerName ?? "Dungeon Master") }
+            if let latest { self?.speech.speak(text: latest.text, speakerName: latest.speakerName ?? "Dungeon Master", language: campaign.language) }
             completion()
         }
 
@@ -213,11 +222,12 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             section(items, header: "Actions")
         ])
         interfaceController?.setRootTemplate(template, animated: true, completion: nil)
-        if readLatest, let latest { speech.speak(text: latest.text, speakerName: latest.speakerName ?? "Dungeon Master") }
+        if readLatest, let latest { speech.speak(text: latest.text, speakerName: latest.speakerName ?? "Dungeon Master", language: campaign.language) }
     }
 
     private func showInventoryAndStats() {
-        guard let player = session?.campaign?.player else { return }
+        guard let campaign = session?.campaign else { return }
+        let player = campaign.player
         var stats = [
             CPListItem(text: player.name, detailText: "Level \(player.level) · HP \(player.hitPoints)/\(player.maxHitPoints)", image: UIImage(systemName: player.characterType.icon))
         ]
@@ -227,7 +237,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             stats.append(CPListItem(text: attribute.rawValue.capitalized, detailText: "\(value)  (\(modifier >= 0 ? "+" : "")\(modifier))", image: UIImage(systemName: "chart.bar.fill")))
         }
         let inventory = player.inventory.map { item in
-            CPListItem(text: item.name, detailText: item.description, image: UIImage(systemName: item.usable ? "cross.case.fill" : "shippingbox.fill"))
+            CPListItem(text: item.name, detailText: item.description(in: campaign.language), image: UIImage(systemName: item.usable ? "cross.case.fill" : "shippingbox.fill"))
         }
         let back = newItem("Back to Campaign", detail: "Return to the Dungeon Master.", icon: "arrow.left") { [weak self] in
             self?.showStory(readLatest: false)

@@ -77,6 +77,13 @@ public enum AppLocalization {
     }
 }
 
+extension Item {
+    func description(in language: AppLanguage) -> String {
+        guard description == "A campaign item." else { return description }
+        return AppLocalization.string(description, language: language)
+    }
+}
+
 public extension Attribute {
     var localizedDisplayNameKey: String {
         switch self {

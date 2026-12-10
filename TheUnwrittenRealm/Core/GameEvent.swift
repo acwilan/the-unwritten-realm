@@ -66,7 +66,8 @@ public extension CampaignState {
             break
         case .itemAdded:
             if let itemID = event.targetID, !player.inventory.contains(where: { $0.id == itemID }) {
-                player.inventory.append(Item(id: itemID, name: event.text ?? itemID, description: "A campaign item."))
+                let description = AppLocalization.string("A campaign item.", language: language)
+                player.inventory.append(Item(id: itemID, name: event.text ?? itemID, description: description))
             }
         case .itemRemoved:
             if let itemID = event.targetID {
