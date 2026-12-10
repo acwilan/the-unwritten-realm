@@ -2,9 +2,59 @@
 
 `realm-host` hosts one local co-op campaign. The Mac administers the session and runs the rules and Dungeon Master. The two playable characters are available to joining iPhone and iPad clients.
 
-## Build and install
+## Install and check your Mac
 
-Use macOS 26 or later and select an Xcode installation with the macOS 26 SDK or later. From the repository root:
+Use macOS 26 or later. Foundation Models requires an Apple silicon Mac with
+Apple Intelligence ready. The universal binary also supports deterministic
+hosting on Intel Macs that run macOS 26.
+
+### Download the CLI
+
+When a dedicated host release is available, download the macOS universal archive
+and its matching `.sha256` file from the
+[release page](https://github.com/acwilan/the-unwritten-realm/releases).
+Verify and extract the archive in the download directory. Replace `VERSION`
+with the version printed in the filename.
+
+```sh
+version=VERSION
+package="realm-host-$version-macos-universal"
+shasum -a 256 -c "$package.tar.gz.sha256"
+tar -xzf "$package.tar.gz"
+"./$package/realm-host" doctor
+```
+
+Run the executable from the extracted directory, or install it on your personal
+PATH with its localization files beside it:
+
+```sh
+mkdir -p "$HOME/.local/bin"
+install -m 755 "$package/realm-host" "$HOME/.local/bin/realm-host"
+cp -R "$package/realm-host-localization" "$HOME/.local/bin/"
+export PATH="$HOME/.local/bin:$PATH"
+realm-host doctor
+```
+
+### Homebrew
+
+Each release includes a checksum-pinned `realm-host.rb` formula for a Homebrew
+tap. Once the project maintainer publishes that formula to a tap, users can
+install and upgrade through Homebrew. For example, with a tap named
+`acwilan/tap`:
+
+```sh
+brew install acwilan/tap/realm-host
+realm-host doctor
+```
+
+The tap must contain the formula and its release archive must be available to
+the installer. Use the archive or build from source while the tap is being set
+up.
+
+### Build from source
+
+Select an Xcode installation with the macOS 26 SDK or later. From the repository
+root:
 
 ```sh
 xcodebuild -project TheUnwrittenRealm.xcodeproj -scheme realm-host \
@@ -14,17 +64,10 @@ xcodebuild -project TheUnwrittenRealm.xcodeproj -scheme realm-host \
 host="$PWD/.build/realm-host/Build/Products/Debug/realm-host"
 "$host" --help
 "$host" doctor
-"$host" campaigns list
 ```
 
-You can run the binary in place. To install it on your personal PATH, copy it alongside its localization directory:
-
-```sh
-mkdir -p "$HOME/.local/bin"
-install -m 755 "$host" "$HOME/.local/bin/realm-host"
-cp -R "$(dirname "$host")/realm-host-localization" "$HOME/.local/bin/"
-export PATH="$HOME/.local/bin:$PATH"
-```
+Use the same personal PATH instructions above with the build products
+directory in place of the extracted archive.
 
 ## Start and join
 
@@ -59,7 +102,14 @@ SIGINT and SIGTERM use the same shutdown path. It gives an active operation up t
 ```sh
 realm-host campaigns list
 realm-host resume --save CAMPAIGN-UUID
+```
 
+After resuming, find the host again from **Local Co-op** on the same iPhone or
+iPad. Once approved, confirm that your character and earlier turns are visible
+before submitting a new action. The host keeps the saved character assignment
+for that installation.
+
+```sh
 realm-host start --provider deterministic --auto-approve --non-interactive \
   --data-dir /tmp/realm-playtest --jsonl /tmp/realm-playtest.jsonl
 ```
@@ -82,3 +132,25 @@ xcodebuild -project TheUnwrittenRealm.xcodeproj -scheme realm-host \
   -destination 'platform=macOS' -derivedDataPath .build/realm-host test
 python3 RealmHostTests/smoke.py .build/realm-host/Build/Products/Debug/realm-host
 ```
+
+
+## Package a release
+
+Run the package script from a checkout with Xcode selected. It builds a Release
+binary for Apple silicon and Intel, bundles the localizations, and writes a
+versioned archive, SHA-256 file, and matching Homebrew formula.
+
+```sh
+scripts/package-realm-host.sh 0.1.0 dist
+```
+
+Push a tag such as `realm-host-v0.1.0` to build and smoke-test the archive in GitHub
+Actions and create a **draft** GitHub release. Review it before publishing.
+These tags are separate from the `v*` tags used for TestFlight. The current
+workflow produces a locally signed build without Developer ID notarization.
+
+To offer Homebrew installation, place the generated `realm-host.rb` in the
+`Formula/` directory of an existing or new tap repository after the matching
+release archive is published. For each upgrade, replace the formula with the
+one generated for the new archive. The checksum covers that specific release
+archive, so regenerate it if the archive is rebuilt. [Homebrew tap guide](https://docs.brew.sh/How-to-Create-and-Maintain-a-Tap)

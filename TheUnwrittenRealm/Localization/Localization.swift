@@ -63,7 +63,7 @@ public enum AppLocalization {
             return Bundle(path: path)
         }
         #if os(macOS)
-        if let directory = Bundle.main.executableURL?.deletingLastPathComponent() {
+        if let directory = Bundle.main.executableURL?.resolvingSymlinksInPath().deletingLastPathComponent() {
             let resources = directory.appending(path: "realm-host-localization/\(language.rawValue).lproj")
             return Bundle(url: resources)
         }

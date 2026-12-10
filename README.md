@@ -4,11 +4,28 @@ The Unwritten Realm is a native iOS text adventure. You describe what your chara
 
 ## Local co-op
 
-Local co-op is a separate mode from the original single-player campaign. From the home screen (or the campaign menu), choose **Local Co-op**. On one iPhone or iPad, choose **Host a co-op campaign**; on each other device, choose **Find a nearby host**, select the host, wait for approval, and choose an unclaimed character. One iPhone or iPad hosts **The Bell Beneath the Inn** through Multipeer Connectivity. The host owns the authoritative co-op state, dice, event journal, and rules resolution. Clients submit text intentions and receive audience-filtered projections.
+Local co-op is a separate mode from the original single-player campaign. From the home screen (or the campaign menu), choose **Local Co-op**. On one iPhone or iPad, choose **Host a co-op campaign**; on each other device, choose **Find a nearby host**, select the host, wait for approval, and choose an unclaimed character. An iPhone, iPad, or Mac can host **The Bell Beneath the Inn** through Multipeer Connectivity. The host owns the authoritative co-op state, dice, event journal, and rules resolution. Clients submit text intentions and receive audience-filtered projections.
 
 The host and all approved players should remain in the co-op story view while playing. **Leave** exits only the current device; **End Session** on the host disconnects all players and returns each device to its previous campaign. The host automatically synchronizes the latest campaign projection to every approved player after each action.
 
 The co-op core is intentionally independent of the existing single-player `CampaignState`: `HostGameRuntime` serializes commands, `CoopCampaignState` is replayable from typed events, `CoopStateProjection` removes unauthorized event data before encoding, and `JSONCoopCampaignJournalStore` provides a snapshot/journal seam for recovery. Simulator and unit-test paths use the loopback transport; nearby-device verification requires two physical devices with local networking permission enabled.
+
+## Host a campaign on a Mac
+
+`realm-host` lets an Apple silicon Mac with macOS 26 or later run the Dungeon
+Master with Foundation Models. Your iPhone and iPad players join from **Local
+Co-op**, and both playable characters stay available to them.
+
+After installing, run:
+
+```sh
+realm-host doctor
+realm-host start --name "Friday Campaign"
+```
+
+Use `players` and `approve <player-id>` in the host terminal to admit players.
+See the [dedicated host guide](docs/dedicated-host.md) for installation, joining,
+saving, resuming, and troubleshooting.
 
 ## End-user guide
 
