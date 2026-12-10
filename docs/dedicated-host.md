@@ -37,19 +37,17 @@ realm-host doctor
 
 ### Homebrew
 
-Each release includes a checksum-pinned `realm-host.rb` formula for a Homebrew
-tap. Once the project maintainer publishes that formula to a tap, users can
-install and upgrade through Homebrew. For example, with a tap named
-`acwilan/tap`:
+The project repository serves as the Homebrew tap. Use its explicit URL when
+adding it. Once the matching GitHub release is published, install with:
 
 ```sh
-brew install acwilan/tap/realm-host
+brew tap acwilan/the-unwritten-realm https://github.com/acwilan/the-unwritten-realm.git
+brew install acwilan/the-unwritten-realm/realm-host
 realm-host doctor
 ```
 
-The tap must contain the formula and its release archive must be available to
-the installer. Use the archive or build from source while the tap is being set
-up.
+For newer releases, run `brew update` and
+`brew upgrade acwilan/the-unwritten-realm/realm-host`. [Homebrew tap documentation](https://docs.brew.sh/Taps)
 
 ### Build from source
 
@@ -149,8 +147,9 @@ Actions and create a **draft** GitHub release. Review it before publishing.
 These tags are separate from the `v*` tags used for TestFlight. The current
 workflow produces a locally signed build without Developer ID notarization.
 
-To offer Homebrew installation, place the generated `realm-host.rb` in the
-`Formula/` directory of an existing or new tap repository after the matching
-release archive is published. For each upgrade, replace the formula with the
-one generated for the new archive. The checksum covers that specific release
-archive, so regenerate it if the archive is rebuilt. [Homebrew tap guide](https://docs.brew.sh/How-to-Create-and-Maintain-a-Tap)
+After the workflow finishes, check that the draft has the universal archive,
+checksum, and `realm-host.rb`. Publish the draft to make the download URL
+available. Copy the formula **from that release** to `Formula/realm-host.rb`
+in this repository and push the update to its default branch. The formula
+pins the SHA-256 of the uploaded archive. A locally rebuilt archive can have
+a different checksum.
