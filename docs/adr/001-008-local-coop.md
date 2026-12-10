@@ -1,6 +1,6 @@
 # Local co-op architecture decisions
 
-This repository is still a small single-target SwiftUI application, so the first vertical slice keeps the existing single-player campaign and adds a separate `Coop` boundary rather than forcing a risky rewrite. The files under `TheUnwrittenRealm/Coop` are arranged as transport-independent domain/runtime, transport, persistence, and UI seams; they can become Swift packages when the client count grows.
+This repository is still a small single-target SwiftUI application, so the first vertical slice keeps the existing single-player campaign and adds a separate `Coop` boundary rather than forcing a risky rewrite. The files under `TheUnwrittenRealm/Coop` are arranged as transport-independent domain/runtime, transport, persistence, and UI seams. The dedicated macOS host and iOS host share those sources through Xcode target membership.
 
 ## ADR-001: Host-authoritative multiplayer
 
@@ -32,4 +32,4 @@ The existing single-player campaign remains available. The co-op mode has a dist
 
 ## Deferred by design
 
-Internet relay, host election, full encounter authoring, Keychain identity, and device lifecycle testing remain follow-up work requiring physical-device or service infrastructure. The protocol and store types leave seams for those additions without implementing them in the MVP.
+Internet relay, host election, full encounter authoring, cryptographic peer authentication, and expanded device lifecycle testing remain follow-up work requiring physical-device or service infrastructure. The protocol and store types leave seams for those additions without implementing them in the MVP.

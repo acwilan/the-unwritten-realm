@@ -7,11 +7,17 @@ on:
       - "TheUnwrittenRealm/**"
       - "TheUnwrittenRealmTests/**"
       - "TheUnwrittenRealm.xcodeproj/**"
+      - "RealmHost/**"
+      - "RealmHostTests/**"
+      - ".github/workflows/ios.yml"
   pull_request:
     paths:
       - "TheUnwrittenRealm/**"
       - "TheUnwrittenRealmTests/**"
       - "TheUnwrittenRealm.xcodeproj/**"
+      - "RealmHost/**"
+      - "RealmHostTests/**"
+      - ".github/workflows/ios.yml"
 
 permissions:
   contents: read
@@ -72,3 +78,23 @@ jobs:
           -derivedDataPath "$RUNNER_TEMP/DerivedData"
           CODE_SIGNING_ALLOWED=NO
           test
+
+
+  macos-host:
+    name: macOS dedicated host
+    runs-on: macos-26
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Build and test the dedicated host
+        run: >-
+          xcodebuild
+          -project "$PROJECT"
+          -scheme realm-host
+          -destination 'platform=macOS,arch=arm64'
+          -derivedDataPath "$RUNNER_TEMP/RealmHost"
+          test
+
+      - name: Smoke-test CLI lifecycle
+        run: python3 RealmHostTests/smoke.py "$RUNNER_TEMP/RealmHost/Build/Products/Debug/realm-host"

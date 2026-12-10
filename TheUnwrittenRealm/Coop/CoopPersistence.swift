@@ -19,7 +19,7 @@ public protocol CoopCampaignJournalStore: Sendable {
 }
 
 /// Snapshot and journal files are separate so replay and migration remain
-/// explicit. The append operation is atomic at the record level and snapshots
+/// explicit. The append operation replaces the journal atomically per batch and snapshots
 /// are replaced atomically.
 public struct JSONCoopCampaignJournalStore: CoopCampaignJournalStore {
     public let snapshotURL: URL
@@ -31,12 +31,22 @@ public struct JSONCoopCampaignJournalStore: CoopCampaignJournalStore {
     }
 
     public func load() throws -> (state: CoopCampaignState, events: [CommittedCoopEvent])? {
+        guard let saved = try readSave() else { return nil }
+        return (saved.state, saved.events.filter { $0.sequence > saved.state.revision })
+    }
+
+    public func restore() throws -> (state: CoopCampaignState, events: [CommittedCoopEvent])? {
+        guard let saved = try readSave() else { return nil }
+        return (try CoopReplay.apply(saved.events, to: saved.state), saved.events)
+    }
+
+    private func readSave() throws -> (state: CoopCampaignState, events: [CommittedCoopEvent])? {
         guard FileManager.default.fileExists(atPath: snapshotURL.path) else { return nil }
         let envelope = try JSONDecoder.coop.decode(CoopSnapshotEnvelope.self, from: Data(contentsOf: snapshotURL))
         guard envelope.schemaVersion <= CoopCampaignState.currentSchemaVersion else { throw CoopStoreError.unsupportedSchema }
         guard FileManager.default.fileExists(atPath: journalURL.path) else { return (envelope.state, []) }
-        let records = try Data(contentsOf: journalURL).split(separator: 10).compactMap { try? JSONDecoder.coop.decode(CoopJournalRecord.self, from: Data($0)).event }
-        return (envelope.state, records.filter { $0.sequence > envelope.state.revision })
+        let records = try readJournal()
+        return (envelope.state, records)
     }
 
     public func saveSnapshot(_ state: CoopCampaignState) throws {
@@ -49,23 +59,57 @@ public struct JSONCoopCampaignJournalStore: CoopCampaignJournalStore {
         guard !events.isEmpty else { return }
         let directory = journalURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let handle: FileHandle
-        if FileManager.default.fileExists(atPath: journalURL.path) { handle = try FileHandle(forWritingTo: journalURL); try handle.seekToEnd() }
-        else { FileManager.default.createFile(atPath: journalURL.path, contents: nil); handle = try FileHandle(forWritingTo: journalURL) }
-        defer { try? handle.close() }
+        let previous = FileManager.default.fileExists(atPath: journalURL.path) ? try Data(contentsOf: journalURL) : Data()
+        guard previous.isEmpty || previous.last == 10 else { throw CoopStoreError.invalidReplay }
+        if let last = previous.split(separator: 10).last {
+            let prior = try JSONDecoder.coop.decode(CoopJournalRecord.self, from: Data(last)).event.sequence
+            guard let first = events.first, first.sequence > prior, first.sequence - prior == 1 else {
+                throw CoopStoreError.invalidReplay
+            }
+        }
+        guard zip(events, events.dropFirst()).allSatisfy({ $1.sequence > $0.sequence && $1.sequence - $0.sequence == 1 }) else {
+            throw CoopStoreError.invalidReplay
+        }
+        var updated = previous
         for event in events {
-            handle.write(try JSONEncoder.coop.encode(CoopJournalRecord(event: event)))
-            handle.write(Data([10]))
+            updated.append(try JSONEncoder.coop.encode(CoopJournalRecord(event: event)))
+            updated.append(10)
+        }
+        try updated.write(to: journalURL, options: .atomic)
+    }
+
+    private func readJournal() throws -> [CommittedCoopEvent] {
+        let data = try Data(contentsOf: journalURL)
+        guard data.isEmpty || data.last == 10 else { throw CoopStoreError.invalidReplay }
+        let records = try data.split(separator: 10).map {
+            try JSONDecoder.coop.decode(CoopJournalRecord.self, from: Data($0)).event
+        }
+        guard zip(records, records.dropFirst()).allSatisfy({ $1.sequence > $0.sequence && $1.sequence - $0.sequence == 1 }) else {
+            throw CoopStoreError.invalidReplay
+        }
+        return records
+    }
+}
+
+public enum CoopStoreError: LocalizedError, Equatable, Sendable {
+    case unsupportedSchema
+    case invalidReplay
+
+    public var errorDescription: String? {
+        switch self {
+        case .unsupportedSchema: return "This campaign save uses a newer format."
+        case .invalidReplay: return "The campaign journal is incomplete or out of sequence."
         }
     }
 }
 
-public enum CoopStoreError: Error, Equatable, Sendable { case unsupportedSchema; case invalidReplay }
-
 public enum CoopReplay {
     public static func apply(_ events: [CommittedCoopEvent], to initial: CoopCampaignState) throws -> CoopCampaignState {
         var state = initial
-        for event in events where event.sequence > state.revision { state = try state.reduced(by: event.payload) }
+        for event in events where event.sequence > initial.revision {
+            guard event.sequence > state.revision, event.sequence - state.revision == 1 else { throw CoopStoreError.invalidReplay }
+            state = try state.reduced(by: event.payload)
+        }
         return state
     }
 }

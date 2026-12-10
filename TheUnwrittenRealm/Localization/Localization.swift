@@ -1,5 +1,4 @@
 import Foundation
-import SwiftUI
 
 /// Languages shipped with the app. English is the final fallback for missing entries.
 public enum AppLanguage: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -47,29 +46,29 @@ public enum AppLanguage: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
-private struct AppLanguageKey: EnvironmentKey {
-    static let defaultValue = AppLanguage.current
-}
-
-extension EnvironmentValues {
-    var appLanguage: AppLanguage {
-        get { self[AppLanguageKey.self] }
-        set { self[AppLanguageKey.self] = newValue }
-    }
-}
-
 /// Resolves strings from the selected locale's `.lproj` bundle.
 public enum AppLocalization {
     public static func string(_ key: String, language: AppLanguage) -> String {
-        guard let path = Bundle.main.path(forResource: language.rawValue, ofType: "lproj"),
-              let bundle = Bundle(path: path) else {
+        guard let bundle = localizedBundle(for: language) else {
             return Bundle.main.localizedString(forKey: key, value: key, table: "Localizable")
         }
         let localized = bundle.localizedString(forKey: key, value: key, table: "Localizable")
         guard localized == key, language != .english,
-              let englishPath = Bundle.main.path(forResource: AppLanguage.english.rawValue, ofType: "lproj"),
-              let englishBundle = Bundle(path: englishPath) else { return localized }
+              let englishBundle = localizedBundle(for: .english) else { return localized }
         return englishBundle.localizedString(forKey: key, value: key, table: "Localizable")
+    }
+
+    private static func localizedBundle(for language: AppLanguage) -> Bundle? {
+        if let path = Bundle.main.path(forResource: language.rawValue, ofType: "lproj") {
+            return Bundle(path: path)
+        }
+        #if os(macOS)
+        if let directory = Bundle.main.executableURL?.deletingLastPathComponent() {
+            let resources = directory.appending(path: "realm-host-localization/\(language.rawValue).lproj")
+            return Bundle(url: resources)
+        }
+        #endif
+        return nil
     }
 
     public static func format(_ key: String, language: AppLanguage, _ arguments: CVarArg...) -> String {

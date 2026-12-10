@@ -27,12 +27,14 @@ public enum CoopTransportMessage: Codable, Sendable {
     case stateProjection(CoopStateProjection)
     case hostResponse(CoopHostResponse)
     case acknowledgement(sequence: UInt64)
+    case admissionNotice(reason: String)
     case heartbeat
     case resyncRequest(afterSequence: UInt64)
 }
 
 public enum CoopTransportEvent: Sendable {
     case discovered(peerID: CoopPeerID, displayName: String)
+    case lost(peerID: CoopPeerID)
     case connected(peerID: CoopPeerID)
     case disconnected(peerID: CoopPeerID)
     case received(peerID: CoopPeerID, data: Data)
@@ -40,12 +42,32 @@ public enum CoopTransportEvent: Sendable {
 }
 
 public protocol CoopGameTransport: AnyObject, Sendable {
+    var peerID: CoopPeerID { get }
     var events: AsyncStream<CoopTransportEvent> { get }
     func startHosting() async throws
     func startBrowsing() async throws
     func invite(peerID: CoopPeerID) async throws
     func send(_ data: Data, to recipients: CoopRecipientSet, reliability: CoopReliability) async throws
+    func stopDiscovery() async
     func disconnect() async
+}
+
+public extension CoopGameTransport {
+    func stopDiscovery() async {}
+}
+
+public enum CoopWireCodec {
+    public static func encode(_ envelope: CoopWireEnvelope<CoopTransportMessage>) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        return try encoder.encode(envelope)
+    }
+
+    public static func decode(_ data: Data) throws -> CoopWireEnvelope<CoopTransportMessage> {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(CoopWireEnvelope<CoopTransportMessage>.self, from: data)
+    }
 }
 
 /// In-process transport used by solo mode and protocol tests. It deliberately
@@ -85,7 +107,18 @@ public final class MultipeerGameTransport: NSObject, CoopGameTransport, @uncheck
     private let session: MCSession
     private let browser: MCNearbyServiceBrowser
     private let advertiser: MCNearbyServiceAdvertiser
+    private let peersLock = NSLock()
+    private var peerIDs: [MCPeerID: CoopPeerID] = [:]
     private var discovered: [CoopPeerID: MCPeerID] = [:]
+
+    private func id(for peer: MCPeerID) -> CoopPeerID {
+        peersLock.withLock {
+            if let id = peerIDs[peer] { return id }
+            let id = UUID().uuidString
+            peerIDs[peer] = id
+            return id
+        }
+    }
 
     public init(displayName: String, peerID: CoopPeerID = UUID().uuidString) {
         self.peerID = peerID; self.peer = MCPeerID(displayName: displayName)
@@ -101,28 +134,47 @@ public final class MultipeerGameTransport: NSObject, CoopGameTransport, @uncheck
     public func startHosting() async throws { advertiser.startAdvertisingPeer() }
     public func startBrowsing() async throws { browser.startBrowsingForPeers() }
     public func invite(peerID: CoopPeerID) async throws {
-        guard let target = discovered[peerID] ?? session.connectedPeers.first(where: { $0.displayName == peerID }) else { throw CoopRuntimeError("Peer is not available.") }
+        guard let target = peersLock.withLock({ discovered[peerID] }) else { throw CoopRuntimeError("Peer is not available.") }
         browser.invitePeer(target, to: session, withContext: nil, timeout: 15)
     }
     public func send(_ data: Data, to recipients: CoopRecipientSet, reliability: CoopReliability) async throws {
         let peers: [MCPeerID]
-        switch recipients { case .all: peers = session.connectedPeers; case .peers(let ids): peers = session.connectedPeers.filter { ids.contains($0.displayName) } }
+        switch recipients { case .all: peers = session.connectedPeers; case .peers(let ids): peers = session.connectedPeers.filter { ids.contains(id(for: $0)) } }
         guard !peers.isEmpty else { return }
         try session.send(data, toPeers: peers, with: reliability == .reliable ? .reliable : .unreliable)
     }
-    public func disconnect() async { session.disconnect(); browser.stopBrowsingForPeers(); advertiser.stopAdvertisingPeer(); continuation.finish() }
+    public func stopDiscovery() async {
+        browser.stopBrowsingForPeers()
+        advertiser.stopAdvertisingPeer()
+    }
+
+    public func disconnect() async {
+        await stopDiscovery()
+        session.disconnect()
+        continuation.finish()
+    }
 }
 
 extension MultipeerGameTransport: MCSessionDelegate, MCNearbyServiceBrowserDelegate, MCNearbyServiceAdvertiserDelegate {
     public func session(_ session: MCSession, peer peerID: MCPeerID, didChange state: MCSessionState) {
-        switch state { case .connected: continuation.yield(.connected(peerID: peerID.displayName)); case .notConnected: continuation.yield(.disconnected(peerID: peerID.displayName)); default: break }
+        switch state { case .connected: continuation.yield(.connected(peerID: id(for: peerID))); case .notConnected: continuation.yield(.disconnected(peerID: id(for: peerID))); default: break }
     }
-    public func session(_ session: MCSession, didReceive data: Data, fromPeer peerID: MCPeerID) { continuation.yield(.received(peerID: peerID.displayName, data: data)) }
+    public func session(_ session: MCSession, didReceive data: Data, fromPeer peerID: MCPeerID) { continuation.yield(.received(peerID: id(for: peerID), data: data)) }
     public func session(_ session: MCSession, didReceive stream: InputStream, withName streamName: String, fromPeer peerID: MCPeerID) {}
     public func session(_ session: MCSession, didStartReceivingResourceWithName resourceName: String, fromPeer peerID: MCPeerID, with progress: Progress) {}
     public func session(_ session: MCSession, didFinishReceivingResourceWithName resourceName: String, fromPeer peerID: MCPeerID, at localURL: URL?, withError error: Error?) {}
-    public func browser(_ browser: MCNearbyServiceBrowser, foundPeer peerID: MCPeerID, withDiscoveryInfo info: [String : String]?) { discovered[peerID.displayName] = peerID; continuation.yield(.discovered(peerID: peerID.displayName, displayName: peerID.displayName)) }
-    public func browser(_ browser: MCNearbyServiceBrowser, lostPeer peerID: MCPeerID) { discovered.removeValue(forKey: peerID.displayName); continuation.yield(.disconnected(peerID: peerID.displayName)) }
+    public func browser(_ browser: MCNearbyServiceBrowser, foundPeer peerID: MCPeerID, withDiscoveryInfo info: [String : String]?) {
+        let id = id(for: peerID)
+        peersLock.withLock { discovered[id] = peerID }
+        continuation.yield(.discovered(peerID: id, displayName: peerID.displayName))
+    }
+
+    public func browser(_ browser: MCNearbyServiceBrowser, lostPeer peerID: MCPeerID) {
+        let id = id(for: peerID)
+        _ = peersLock.withLock { discovered.removeValue(forKey: id) }
+        continuation.yield(.lost(peerID: id))
+    }
+
     public func browser(_ browser: MCNearbyServiceBrowser, didNotStartBrowsingForPeers error: Error) { continuation.yield(.failed(error.localizedDescription)) }
     public func advertiser(_ advertiser: MCNearbyServiceAdvertiser, didReceiveInvitationFromPeer peerID: MCPeerID, withContext context: Data?, invitationHandler: @escaping (Bool, MCSession?) -> Void) { invitationHandler(true, session) }
     public func advertiser(_ advertiser: MCNearbyServiceAdvertiser, didNotStartAdvertisingPeer error: Error) { continuation.yield(.failed(error.localizedDescription)) }

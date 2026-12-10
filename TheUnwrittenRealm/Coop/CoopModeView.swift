@@ -21,7 +21,7 @@ public struct CoopModeView: View {
                 else { story }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
-                if case .unavailable(let reason) = session.foundationModelAvailability {
+                if session.isHost, case .unavailable(let reason) = session.foundationModelAvailability {
                     Label("Host AI unavailable · deterministic fallback active", systemImage: "exclamationmark.triangle")
                         .font(.caption).foregroundStyle(.orange).padding(.horizontal).padding(.vertical, 5)
                         .frame(maxWidth: .infinity, alignment: .leading).background(.orange.opacity(0.1))
@@ -91,7 +91,7 @@ public struct CoopModeView: View {
             if session.isBrowsing && !session.discoveredPeers.isEmpty {
                 Section("Nearby games") {
                     ForEach(session.discoveredPeers, id: \.self) { peer in
-                        Button { session.invite(peer) } label: { Label(peer, systemImage: "gamecontroller") }
+                        Button { session.invite(peer) } label: { Label(session.displayName(for: peer), systemImage: "gamecontroller") }
                     }
                 }
             } else if session.isBrowsing {
@@ -281,7 +281,7 @@ private struct CoopEventView: View {
 
     private func eventDescription(_ event: CoopGameEvent) -> String {
         switch event {
-        case .playerIntent, .playerRegistered, .playerApproved, .characterClaimed, .narration:
+        case .playerIntent, .playerRegistered, .playerApproved, .characterClaimed, .narration, .npcMemoriesRecorded:
             return ""
         case .actorMoved(_, let scene, _):
             return AppLocalization.format("The party moved toward %@.", language: language, scene)

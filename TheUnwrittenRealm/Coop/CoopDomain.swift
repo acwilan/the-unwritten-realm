@@ -158,7 +158,7 @@ public struct CoopEncounterState: Codable, Equatable, Sendable {
 }
 
 public struct CoopCampaignState: Codable, Equatable, Sendable {
-    public static let currentSchemaVersion = 2
+    public static let currentSchemaVersion = 3
     public var schemaVersion: Int
     public let campaignID: CoopCampaignID
     public var difficulty: CampaignDifficulty
@@ -168,18 +168,21 @@ public struct CoopCampaignState: Codable, Equatable, Sendable {
     public var world: CoopWorldState
     public var encounter: CoopEncounterState?
     public var quests: [String: String]
+    public var language: AppLanguage
+    public var npcMemories: [CoopActorID: [MemoryCandidate]]
     public var rngState: UInt64
 
     public init(campaignID: CoopCampaignID = UUID(), revision: UInt64 = 0, phase: CoopPlayPhase = .freePlay,
-                difficulty: CampaignDifficulty = .easy,
+                difficulty: CampaignDifficulty = .easy, language: AppLanguage = .english,
                 party: CoopPartyState, world: CoopWorldState, encounter: CoopEncounterState? = nil,
                 quests: [String: String] = [:], rngState: UInt64 = 0x9E3779B97F4A7C15, schemaVersion: Int = currentSchemaVersion) {
         self.schemaVersion = schemaVersion; self.campaignID = campaignID; self.difficulty = difficulty; self.revision = revision; self.phase = phase
         self.party = party; self.world = world; self.encounter = encounter; self.quests = quests; self.rngState = rngState
+        self.language = language; self.npcMemories = [:]
     }
 
     private enum CodingKeys: String, CodingKey {
-        case schemaVersion, campaignID, difficulty, revision, phase, party, world, encounter, quests, rngState
+        case schemaVersion, campaignID, difficulty, revision, phase, party, world, encounter, quests, rngState, language, npcMemories
     }
 
     public init(from decoder: Decoder) throws {
@@ -193,6 +196,8 @@ public struct CoopCampaignState: Codable, Equatable, Sendable {
         world = try container.decode(CoopWorldState.self, forKey: .world)
         encounter = try container.decodeIfPresent(CoopEncounterState.self, forKey: .encounter)
         quests = try container.decode([String: String].self, forKey: .quests)
+        language = try container.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .english
+        npcMemories = try container.decodeIfPresent([CoopActorID: [MemoryCandidate]].self, forKey: .npcMemories) ?? [:]
         rngState = try container.decode(UInt64.self, forKey: .rngState)
     }
 }
@@ -221,6 +226,7 @@ public enum CoopGameEvent: Codable, Equatable, Sendable {
     case initiativeEnded
     case worldFactDiscovered(fact: String)
     case narration(text: String)
+    case npcMemoriesRecorded(npcID: CoopActorID, memories: [MemoryCandidate])
     case privateObservation(text: String, playerID: CoopPlayerID)
 }
 
@@ -279,7 +285,7 @@ public extension CoopCampaignState {
                 next.world.currentSceneID = sceneID
                 if var character = next.party.characters[actorID] { character.sceneID = sceneID; character.zone = zone; next.party.characters[actorID] = character }
             }
-        case .rollResolved: break
+        case .rollResolved: next.rngState = SeededCoopDice.advance(next.rngState)
         case .damageApplied(let targetID, let amount):
             guard var actor = next.world.actors[targetID] else { throw CoopReducerError.unknownActor }
             actor.hitPoints = max(0, actor.hitPoints - max(0, amount)); actor.isDefeated = actor.hitPoints == 0; next.world.actors[targetID] = actor
@@ -287,8 +293,9 @@ public extension CoopCampaignState {
             guard var actor = next.world.actors[targetID] else { throw CoopReducerError.unknownActor }
             actor.hitPoints = min(actor.maxHitPoints, actor.hitPoints + max(0, amount)); next.world.actors[targetID] = actor
         case .initiativeStarted(let entries):
-            guard !entries.isEmpty else { throw CoopReducerError.invalidEvent("Initiative cannot be empty") }
-            next.phase = .initiative; next.encounter = CoopEncounterState(entries: entries)
+            guard let first = entries.first else { throw CoopReducerError.invalidEvent("Initiative cannot be empty") }
+            next.phase = .initiative
+            next.encounter = CoopEncounterState(encounterID: first.id, entries: entries)
         case .turnEnded(let actorID, _, let round):
             guard var encounter = next.encounter, encounter.activeActorID == actorID else { throw CoopReducerError.invalidTurn }
             encounter.activeIndex = encounter.activeIndex + 1
@@ -296,6 +303,9 @@ public extension CoopCampaignState {
             encounter.round = round; next.encounter = encounter
         case .initiativeEnded: next.phase = .freePlay; next.encounter = nil
         case .worldFactDiscovered(let fact): next.world.facts.insert(fact)
+        case .npcMemoriesRecorded(let npcID, let memories):
+            guard next.world.actors[npcID]?.kind == .npc else { throw CoopReducerError.unknownActor }
+            next.npcMemories[npcID] = Array(((next.npcMemories[npcID] ?? []) + memories).suffix(12))
         case .narration, .privateObservation: break
         }
         next.revision += 1
@@ -319,6 +329,7 @@ public enum CoopCommand: Codable, Equatable, Sendable {
     case move(actorID: CoopActorID, destination: CoopSceneID)
     case attack(actorID: CoopActorID, targetID: CoopActorID)
     case endTurn(actorID: CoopActorID)
+    case converse(actorID: CoopActorID, npcID: CoopActorID)
     case attempt(actorID: CoopActorID, attribute: CoopAttribute, difficulty: Int, reason: String)
 }
 
@@ -335,8 +346,11 @@ public struct CoopVisibleContext: Sendable {
     public let scene: CoopScene
     public let actors: [CoopActor]
     public let publicFacts: [String]
-    public init(playerID: CoopPlayerID, ownActorID: CoopActorID? = nil, scene: CoopScene, actors: [CoopActor], publicFacts: [String]) {
+    public let language: AppLanguage
+    public let recentNarration: [String]
+    public init(playerID: CoopPlayerID, ownActorID: CoopActorID? = nil, scene: CoopScene, actors: [CoopActor], publicFacts: [String], language: AppLanguage = .english, recentNarration: [String] = []) {
         self.playerID = playerID; self.ownActorID = ownActorID; self.scene = scene; self.actors = actors; self.publicFacts = publicFacts
+        self.language = language; self.recentNarration = recentNarration
     }
 }
 
@@ -348,9 +362,15 @@ public struct CoopNarrationContext: Sendable {
     public let submission: CoopPlayerIntentSubmission
     public let context: CoopVisibleContext
     public let events: [CommittedCoopEvent]
-    public init(submission: CoopPlayerIntentSubmission, context: CoopVisibleContext, events: [CommittedCoopEvent]) { self.submission = submission; self.context = context; self.events = events }
+    public let targetNPC: CoopActor?
+    public init(submission: CoopPlayerIntentSubmission, context: CoopVisibleContext, events: [CommittedCoopEvent], targetNPC: CoopActor? = nil) { self.submission = submission; self.context = context; self.events = events; self.targetNPC = targetNPC }
 }
 
 public protocol CoopOutcomeNarrating: Sendable {
     func narrate(context: CoopNarrationContext) async throws -> String
+    func extractMemories(context: CoopNarrationContext, priorMemories: [MemoryCandidate]) async throws -> [MemoryCandidate]
+}
+
+public extension CoopOutcomeNarrating {
+    func extractMemories(context: CoopNarrationContext, priorMemories: [MemoryCandidate]) async throws -> [MemoryCandidate] { [] }
 }
