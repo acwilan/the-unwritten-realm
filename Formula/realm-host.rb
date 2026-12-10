@@ -3,7 +3,7 @@ class RealmHost < Formula
   homepage "https://github.com/acwilan/the-unwritten-realm"
   url "https://github.com/acwilan/the-unwritten-realm/releases/download/realm-host-v0.1.0/realm-host-0.1.0-macos-universal.tar.gz"
   version "0.1.0"
-  sha256 "0f3553bb29be457049c043d4293a283667bd76be18e1402569908b520bbc9bb2"
+  sha256 "b0809ed3b946435463eac7956d11ddb566c4340a40f80cd26ca8c087a9da2c38"
 
   depends_on macos: :tahoe
 
