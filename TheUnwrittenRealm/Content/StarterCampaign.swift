@@ -31,7 +31,7 @@ public enum StarterCampaign {
                                         Item(id: "healing_potion", name: l("Healing potion"), description: l("Restores a little health."), usable: true),
                                         Item(id: "old_coin", name: l("Old silver coin"), description: l("Stamped with a crescent moon."), usable: false)
                                      ], characterType: profile.type, abilities: profile.abilities)
-        return CampaignState(title: "The Moon Beneath the Hill", language: language, difficulty: difficulty, player: player, currentLocationID: "tavern",
+        return CampaignState(title: l("The Moon Beneath the Hill"), language: language, difficulty: difficulty, player: player, currentLocationID: "tavern",
                              locations: locations, npcs: npcs, quests: [
                                 "moon_vault": Quest(id: "moon_vault", title: l("The Moon Beneath the Hill"), summary: l("Reach the Sunken Vault before the trail goes cold."), status: .active, objective: l("Find a way into the Sunken Vault."))
                              ], recentTurns: [ConversationEntry(speaker: .narrator, text: l("Rain whispers over the Lantern & Lark. Mira Vale slides a damp map across the table. ‘The vault is real,’ she says. ‘And someone is already looking for it.’"))])

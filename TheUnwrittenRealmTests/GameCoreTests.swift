@@ -38,6 +38,9 @@ final class GameCoreTests: XCTestCase {
     func testSpanishCampaignLocalizesContentAndRecognizesSpanishInvestigation() async throws {
         let campaign = StarterCampaign.make(language: .spanish)
         XCTAssertEqual(campaign.language, .spanish)
+        XCTAssertEqual(campaign.title, "La luna bajo la colina")
+        XCTAssertEqual(campaign.quests["moon_vault"]?.title, campaign.title)
+        XCTAssertEqual(campaign.currentLocation?.name, "La Linterna y la Alondra")
 
         let context = ContextBuilder().build(for: campaign)
         let action = try await FakeAIProvider().interpret(
@@ -147,10 +150,51 @@ final class GameCoreTests: XCTestCase {
         XCTAssertFalse(mira.knownFacts.contains("She once worked for the duke's spies."))
     }
 
-    func testSaveRoundTrip() throws {
+    func testLegacySaveWithoutLanguagePreservesProgressAndDefaultsToEnglish() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
         let store = JSONCampaignStore(url: directory.appendingPathComponent("campaign.json"))
-        var original = StarterCampaign.make()
+
+        let campaignID = try XCTUnwrap(UUID(uuidString: "00000000-0000-0000-0000-000000000001"))
+        let eventID = try XCTUnwrap(UUID(uuidString: "00000000-0000-0000-0000-000000000002"))
+        let turnID = try XCTUnwrap(UUID(uuidString: "00000000-0000-0000-0000-000000000003"))
+        var original = StarterCampaign.make(difficulty: .difficult, language: .english)
+        original.schemaVersion = 2
+        original.campaignID = campaignID
+        original.title = "A saved adventure"
+        original.currentLocationID = "chapel"
+        original.player.hitPoints -= 2
+        original.discoveredFacts = ["The altar has a hidden mechanism."]
+        original.turnNumber = 4
+        original.apply(GameEvent(id: eventID, kind: .timeAdvanced, value: 15))
+        original.recentTurns = [
+            ConversationEntry(id: turnID, speaker: .player, text: "Inspect the altar.",
+                              eventSummaries: ["Time passed."], date: Date(timeIntervalSince1970: 0))
+        ]
+
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let encoded = try encoder.encode(original)
+        var legacySave = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        legacySave.removeValue(forKey: "language")
+        try JSONSerialization.data(withJSONObject: legacySave).write(to: store.url)
+
+        var expected = original
+        expected.schemaVersion = CampaignState.currentSchemaVersion
+        let migrated = try XCTUnwrap(store.load())
+        XCTAssertEqual(migrated.language, .english)
+        XCTAssertEqual(migrated, expected)
+
+        try store.save(migrated)
+        XCTAssertEqual(try store.load(), expected)
+    }
+
+    func testSpanishSaveRoundTrip() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = JSONCampaignStore(url: directory.appendingPathComponent("campaign.json"))
+        var original = StarterCampaign.make(language: .spanish)
         original.recentTurns[0] = ConversationEntry(
             id: original.recentTurns[0].id,
             speaker: original.recentTurns[0].speaker,
@@ -160,7 +204,9 @@ final class GameCoreTests: XCTestCase {
             date: Date(timeIntervalSinceReferenceDate: 123456.789123)
         )
         try store.save(original)
-        XCTAssertEqual(try store.load(), original)
+        let reloaded = try XCTUnwrap(store.load())
+        XCTAssertEqual(reloaded.language, .spanish)
+        XCTAssertEqual(reloaded, original)
         try store.delete()
     }
 

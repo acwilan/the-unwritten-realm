@@ -367,7 +367,7 @@ public struct CampaignState: Codable, Equatable, Sendable {
         schemaVersion = max(try container.decode(Int.self, forKey: .schemaVersion), CampaignState.currentSchemaVersion)
         campaignID = try container.decode(UUID.self, forKey: .campaignID)
         title = try container.decode(String.self, forKey: .title)
-        language = try container.decodeIfPresent(AppLanguage.self, forKey: .language) ?? AppLanguage.current
+        language = try container.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .english
         difficulty = try container.decodeIfPresent(CampaignDifficulty.self, forKey: .difficulty) ?? .easy
         player = try container.decode(PlayerCharacter.self, forKey: .player)
         currentLocationID = try container.decode(String.self, forKey: .currentLocationID)
