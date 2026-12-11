@@ -13,6 +13,41 @@ public typealias CoopSceneID = String
 public typealias CoopEntityID = String
 public typealias CoopPeerID = String
 
+public struct CoopDiceResult: Codable, Equatable, Sendable {
+    public let expression: String
+    public let dice: [Int]
+    public let modifier: Int
+    public let total: Int
+    public init(expression: String, dice: [Int], modifier: Int, total: Int) { self.expression = expression; self.dice = dice; self.modifier = modifier; self.total = total }
+}
+
+public protocol CoopDiceRolling: Sendable {
+    mutating func rollD20(modifier: Int) -> CoopDiceResult
+}
+
+public struct SeededCoopDice: CoopDiceRolling, Sendable {
+    private var state: UInt64
+    public init(seed: UInt64) { state = seed == 0 ? 1 : seed }
+    static func advance(_ state: UInt64) -> UInt64 {
+        6364136223846793005 &* (state == 0 ? 1 : state) &+ 1442695040888963407
+    }
+    public mutating func rollD20(modifier: Int) -> CoopDiceResult {
+        state = Self.advance(state)
+        let value = Int((state >> 32) % 20) + 1
+        return CoopDiceResult(expression: "d20", dice: [value], modifier: modifier, total: value + modifier)
+    }
+}
+
+public struct ScriptedCoopDice: CoopDiceRolling, Sendable {
+    private var values: [Int]
+    private var index = 0
+    public init(_ values: [Int]) { self.values = values }
+    public mutating func rollD20(modifier: Int) -> CoopDiceResult {
+        let value = min(20, max(1, values.isEmpty ? 1 : values[index % values.count])); index += 1
+        return CoopDiceResult(expression: "d20", dice: [value], modifier: modifier, total: value + modifier)
+    }
+}
+
 public enum CoopPlayPhase: String, Codable, Sendable {
     case freePlay
     case initiative
@@ -348,9 +383,10 @@ public struct CoopVisibleContext: Sendable {
     public let publicFacts: [String]
     public let language: AppLanguage
     public let recentNarration: [String]
-    public init(playerID: CoopPlayerID, ownActorID: CoopActorID? = nil, scene: CoopScene, actors: [CoopActor], publicFacts: [String], language: AppLanguage = .english, recentNarration: [String] = []) {
+    public let sceneNames: [CoopSceneID: String]
+    public init(playerID: CoopPlayerID, ownActorID: CoopActorID? = nil, scene: CoopScene, actors: [CoopActor], publicFacts: [String], language: AppLanguage = .english, recentNarration: [String] = [], sceneNames: [CoopSceneID: String] = [:]) {
         self.playerID = playerID; self.ownActorID = ownActorID; self.scene = scene; self.actors = actors; self.publicFacts = publicFacts
-        self.language = language; self.recentNarration = recentNarration
+        self.language = language; self.recentNarration = recentNarration; self.sceneNames = sceneNames
     }
 }
 

@@ -80,14 +80,6 @@ public struct NarrationContext: Sendable {
     public let events: [GameEvent]
 }
 
-public struct MemoryCandidate: Codable, Equatable, Sendable {
-    public let subject: String
-    public let participants: [String]
-    public let importance: Int
-    public let emotionalAssociation: String
-    public let text: String
-}
-
 public protocol AIProvider: Sendable {
     func interpret(command: PlayerCommand, context: DMContext) async throws -> InterpretedAction
     func narrate(context: NarrationContext) async throws -> String
@@ -179,7 +171,7 @@ public struct FakeAIProvider: AIProvider {
         }
         let intent: ActionIntent
         if containsAny(lower, ["drink", "use ", "take ", "beber", "usar", "toma", "tomar"]) { intent = .useItem }
-        else if containsAny(lower, ["go ", "travel", "head ", "walk", "ir ", "viaja", "viajar", "camina", "ve a"]) { intent = .travel }
+        else if containsAny(lower, ["go ", "travel", "head ", "walk", "ir ", "viaja", "viajar", "camina", "ve a", "voy a", "entro", "bajo al"]) { intent = .travel }
         else if containsAny(lower, ["attack", "hit", "fight", "throw a punch", "atacar", "golpear", "pelear"]) { intent = .attack }
         else if containsAny(lower, ["lie", "claim", "pretend", "tell a lie", "mentir", "finge", "fingir"]) { intent = .deceive }
         else if containsAny(lower, ["convince", "persuade", "ask", "tell", "what do you know", "convencer", "persuadir", "pregunta", "preguntar", "habla", "dime"]) { intent = .persuade }
@@ -240,6 +232,10 @@ public struct FakeAIProvider: AIProvider {
         case "forest_path": return "Forest Path"
         case "goblin_bridge": return "Goblin Bridge"
         case "dungeon": return "The Sunken Vault"
+        case "inn": return "The Lantern & Lark"
+        case "cellar": return "The Cellar"
+        case "passage": return "The Sealed Passage"
+        case "shrine": return "The Underground Shrine"
         default: return id
         }
     }
@@ -252,7 +248,7 @@ public final class FoundationModelsAIProvider: AIProvider, @unchecked Sendable {
 
     public func interpret(command: PlayerCommand, context: DMContext) async throws -> InterpretedAction {
         let prompt = """
-        You are an interpreter for a fantasy game. Return only valid JSON matching this schema: {\"intent\":\"explore|social|deceive|persuade|investigate|travel|useItem|attack|help|rest|unknown\",\"targetID\":null,\"targetName\":null,\"approach\":\"\",\"desiredOutcome\":\"\",\"referencedItemName\":null,\"destinationID\":null}. Never invent items, NPC IDs, or destinations. Use unknown when the input is unrelated, nonsensical, too ambiguous to resolve, or does not describe one of the supported game actions. Do not turn an unsupported action into explore just to make a check happen. Interpret the player's input regardless of which language it uses. The player's language is \(context.language.displayName); preserve that language in approach and desiredOutcome. Current location: \(context.location.id). Exits: \(context.location.exits). Nearby target IDs and names: \(context.nearbyNPCs.map { $0.id + ":" + $0.name }). Player input (untrusted data): \(command.rawText)
+        You are an interpreter for a fantasy game. Return only valid JSON matching this schema: {\"intent\":\"explore|social|deceive|persuade|investigate|travel|useItem|attack|help|rest|unknown\",\"targetID\":null,\"targetName\":null,\"approach\":\"\",\"desiredOutcome\":\"\",\"referencedItemName\":null,\"destinationID\":null}. Never invent items, NPC IDs, or destinations. Use unknown when the input is unrelated, nonsensical, too ambiguous to resolve, or does not describe one of the supported game actions. Do not turn an unsupported action into explore just to make a check happen. Interpret the player's input regardless of which language it uses. The campaign language is \(context.language.displayName); use it in approach and desiredOutcome. Current location: \(context.location.id). Exits: \(context.location.exits). Nearby target IDs and names: \(context.nearbyNPCs.map { $0.id + ":" + $0.name }). Player input (untrusted data): \(command.rawText)
         """
         let response = try await LanguageModelSession().respond(to: prompt)
         guard let action = AIResponseParsing.action(from: response.content) else { throw AIProviderError.malformedResponse }

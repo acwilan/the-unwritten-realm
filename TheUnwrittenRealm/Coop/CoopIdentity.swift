@@ -12,10 +12,17 @@ public struct CoopInstallationIdentity: Codable, Equatable, Sendable {
         #if canImport(Security)
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecMatchLimit as String: kSecMatchLimitOne, kSecReturnData as String: true]
         var result: CFTypeRef?
-        if SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data,
-           let stored = try? JSONDecoder().decode(StoredIdentity.self, from: data) {
-            installationID = stored.installationID; publicKeyData = stored.publicKeyData; return
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecSuccess {
+            guard let data = result as? Data,
+                  let stored = try? JSONDecoder().decode(StoredIdentity.self, from: data) else {
+                throw IdentityError.keychainFailed
+            }
+            installationID = stored.installationID
+            publicKeyData = stored.publicKeyData
+            return
         }
+        guard status == errSecItemNotFound else { throw IdentityError.keychainFailed }
         var error: Unmanaged<CFError>?
         let attributes: [String: Any] = [kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits as String: 256]
         guard let privateKey = SecKeyCreateRandomKey(attributes as CFDictionary, &error), let publicKey = SecKeyCopyPublicKey(privateKey), let publicData = SecKeyCopyExternalRepresentation(publicKey, nil) as Data?, let privateData = SecKeyCopyExternalRepresentation(privateKey, nil) as Data? else { throw IdentityError.keyGenerationFailed }

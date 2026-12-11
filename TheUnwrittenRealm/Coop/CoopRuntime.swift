@@ -1,109 +1,5 @@
 import Foundation
 
-public struct CoopDiceResult: Codable, Equatable, Sendable {
-    public let expression: String
-    public let dice: [Int]
-    public let modifier: Int
-    public let total: Int
-    public init(expression: String, dice: [Int], modifier: Int, total: Int) { self.expression = expression; self.dice = dice; self.modifier = modifier; self.total = total }
-}
-
-public protocol CoopDiceRolling: Sendable {
-    mutating func rollD20(modifier: Int) -> CoopDiceResult
-}
-
-public struct SeededCoopDice: CoopDiceRolling, Sendable {
-    private var state: UInt64
-    public init(seed: UInt64) { state = seed == 0 ? 1 : seed }
-    static func advance(_ state: UInt64) -> UInt64 {
-        6364136223846793005 &* (state == 0 ? 1 : state) &+ 1442695040888963407
-    }
-    public mutating func rollD20(modifier: Int) -> CoopDiceResult {
-        state = Self.advance(state)
-        let value = Int((state >> 32) % 20) + 1
-        return CoopDiceResult(expression: "d20", dice: [value], modifier: modifier, total: value + modifier)
-    }
-}
-
-public struct ScriptedCoopDice: CoopDiceRolling, Sendable {
-    private var values: [Int]
-    private var index = 0
-    public init(_ values: [Int]) { self.values = values }
-    public mutating func rollD20(modifier: Int) -> CoopDiceResult {
-        let value = min(20, max(1, values.isEmpty ? 1 : values[index % values.count])); index += 1
-        return CoopDiceResult(expression: "d20", dice: [value], modifier: modifier, total: value + modifier)
-    }
-}
-
-public struct CoopHostResponse: Codable, Equatable, Sendable {
-    public let accepted: Bool
-    public let reason: String?
-    public let events: [CommittedCoopEvent]
-    public let projection: CoopStateProjection
-    public let duplicate: Bool
-    public init(accepted: Bool, reason: String? = nil, events: [CommittedCoopEvent] = [], projection: CoopStateProjection, duplicate: Bool = false) {
-        self.accepted = accepted; self.reason = reason; self.events = events; self.projection = projection; self.duplicate = duplicate
-    }
-}
-
-public struct CoopStateProjection: Codable, Equatable, Sendable {
-    public let campaignID: CoopCampaignID
-    public let difficulty: CampaignDifficulty
-    public let revision: UInt64
-    public let phase: CoopPlayPhase
-    public let party: CoopPartyState
-    public let world: CoopWorldState
-    public let encounter: CoopEncounterState?
-    public let visibleEvents: [CommittedCoopEvent]
-
-    public init(state: CoopCampaignState, playerID: CoopPlayerID?, events: [CommittedCoopEvent] = []) {
-        campaignID = state.campaignID
-        difficulty = state.difficulty
-        revision = state.revision
-        phase = state.phase
-        let character = playerID.flatMap { state.party.players[$0]?.characterID }.flatMap { state.party.characters[$0] }
-        let scene = character?.sceneID ?? state.world.currentSceneID
-        encounter = scene == state.world.currentSceneID ? state.encounter : nil
-        let visibleCharacters = state.party.characters.filter { _, character in
-            playerID == nil || character.ownerID == nil || character.ownerID == playerID || character.sceneID == scene
-        }.mapValues { character in
-            var visible = character
-            if playerID != nil, character.ownerID != playerID { visible.inventory = [] }
-            return visible
-        }
-        let players = state.party.players.mapValues { player in
-            var visible = player
-            if playerID != nil { visible.peerID = nil }
-            return visible
-        }
-        party = CoopPartyState(players: players, characters: visibleCharacters,
-                               playerByCharacter: state.party.playerByCharacter.filter { visibleCharacters[$0.key] != nil })
-        let visibleActors = state.world.actors.filter { _, actor in
-            actor.sceneID == scene || visibleCharacters[actor.id] != nil
-        }
-        world = CoopWorldState(currentSceneID: scene, scenes: state.world.scenes, actors: visibleActors, facts: state.world.facts)
-        visibleEvents = events.filter {
-            guard $0.audience.includes(playerID) else { return false }
-            if playerID != nil {
-                switch $0.payload {
-                case .playerRegistered, .playerApproved: return false
-                default: break
-                }
-            }
-            return true
-        }
-    }
-}
-
-public struct CoopRuntimeError: Error, Equatable, Sendable {
-    public let message: String
-    public init(_ message: String) { self.message = message }
-}
-
-extension CoopRuntimeError: LocalizedError {
-    public var errorDescription: String? { message }
-}
-
 /// The single serialization point for authoritative state, validation, dice, and commits.
 public actor HostGameRuntime {
     private var state: CoopCampaignState
@@ -243,7 +139,7 @@ public actor HostGameRuntime {
         let context = CoopVisibleContext(playerID: playerID, ownActorID: characterID, scene: scene,
                                          actors: state.world.actors.values.filter { $0.sceneID == scene.id },
                                          publicFacts: Array(state.world.facts.sorted().prefix(8)),
-                                         language: state.language, recentNarration: Array(recent))
+                                         language: state.language, recentNarration: Array(recent), sceneNames: state.world.scenes.mapValues(\.name))
         diagnostic(commandID, "playerCommand", nil, submission.text)
         let started = Date()
         let proposal: CoopActionProposal
@@ -340,15 +236,19 @@ private struct CoopTurnDraft {
             guard actorID == characterID else { throw CoopRuntimeError("You may only control your own character.") }
             let result = dice.rollD20(modifier: character.modifier(for: attribute))
             let targetDifficulty = state.difficulty.adjustedTarget(min(30, max(1, difficulty)))
-            var events = [try commit(.rollResolved(expression: result.expression, dice: result.dice, modifier: result.modifier, total: result.total, reason: reason), audience: .everyone, causedBy: commandID)]
-            if result.total >= targetDifficulty { events.append(try commit(.worldFactDiscovered(fact: "A successful \(attribute.rawValue) check revealed progress."), audience: .everyone, causedBy: commandID)) }
+            var events = [try commit(.rollResolved(expression: result.expression, dice: result.dice, modifier: result.modifier, total: result.total, reason: AppLocalization.string(reason, language: state.language)), audience: .everyone, causedBy: commandID)]
+            if result.total >= targetDifficulty {
+                let fact = AppLocalization.format("A successful %@ revealed progress.", language: state.language,
+                                                  AppLocalization.string("\(attribute.rawValue) check", language: state.language))
+                events.append(try commit(.worldFactDiscovered(fact: fact), audience: .everyone, causedBy: commandID))
+            }
             return events
         case .attack(let actorID, let targetID):
             guard state.phase == .initiative, state.encounter?.activeActorID == actorID else { throw CoopRuntimeError("It is not that character's turn.") }
             guard actorID == characterID, let target = state.world.actors[targetID], target.kind == .hostile, !target.isDefeated, target.sceneID == character.sceneID, target.zone != .outOfScene, target.zone != .distant else { throw CoopRuntimeError("That target cannot be attacked.") }
             let result = dice.rollD20(modifier: character.modifier(for: .might))
             let targetDefense = state.difficulty.adjustedTarget(target.defense)
-            var events = [try commit(.rollResolved(expression: result.expression, dice: result.dice, modifier: result.modifier, total: result.total, reason: "attack"), audience: .everyone, causedBy: commandID)]
+            var events = [try commit(.rollResolved(expression: result.expression, dice: result.dice, modifier: result.modifier, total: result.total, reason: AppLocalization.string("attack", language: state.language)), audience: .everyone, causedBy: commandID)]
             if result.total >= targetDefense {
                 events.append(try commit(.damageApplied(targetID: targetID, amount: 2), audience: .everyone, causedBy: commandID))
                 if state.world.actors.values.filter({ $0.kind == .hostile && !$0.isDefeated }).isEmpty { events.append(try commit(.initiativeEnded, audience: .everyone, causedBy: commandID)) }
@@ -375,7 +275,7 @@ private struct CoopTurnDraft {
         for actorID in actorIDs {
             let result = dice.rollD20(modifier: 0)
             entries.append(InitiativeEntry(actorID: actorID, total: result.total))
-            events.append(try commit(.rollResolved(expression: result.expression, dice: result.dice, modifier: result.modifier, total: result.total, reason: "initiative"), audience: .everyone, causedBy: causedBy))
+            events.append(try commit(.rollResolved(expression: result.expression, dice: result.dice, modifier: result.modifier, total: result.total, reason: AppLocalization.string("initiative", language: state.language)), audience: .everyone, causedBy: causedBy))
         }
         entries.sort { $0.total == $1.total ? $0.actorID.uuidString < $1.actorID.uuidString : $0.total > $1.total }
         events.append(try commit(.initiativeStarted(entries: entries), audience: .everyone, causedBy: causedBy))
@@ -394,14 +294,19 @@ public struct DeterministicCoopInterpreter: CoopIntentInterpreting {
             guard let target = context.actors.first(where: { $0.kind == .hostile }) else { return CoopActionProposal(command: .attempt(actorID: ownActor, attribute: .might, difficulty: 10, reason: "attack"), confidence: 0.6) }
             return CoopActionProposal(command: .attack(actorID: ownActor, targetID: target.id))
         }
-        if let destination = context.scene.exits.first(where: { text.contains($0.replacingOccurrences(of: "_", with: " ")) }) {
+        if let destination = context.scene.exits.first(where: { id in
+            let name = context.sceneNames[id]?.lowercased()
+            return text.contains(id.replacingOccurrences(of: "_", with: " ")) || name.map(text.contains) == true
+        }) {
             return CoopActionProposal(command: .move(actorID: ownActor, destination: destination))
         }
         if let npc = context.actors.first(where: { $0.kind == .npc && text.contains($0.name.lowercased()) }),
            ["ask", "talk", "convince", "persuade"].contains(where: text.contains) {
             return CoopActionProposal(command: .converse(actorID: ownActor, npcID: npc.id))
         }
-        let attribute: CoopAttribute = text.contains("convince") || text.contains("persuade") ? .presence : (text.contains("look") || text.contains("inspect") ? .insight : .finesse)
+        let social = ["convince", "persuade", "convencer", "persuadir"].contains(where: text.contains)
+        let investigate = ["look", "inspect", "investig", "inspeccion", "examinar", "buscar"].contains(where: text.contains)
+        let attribute: CoopAttribute = social ? .presence : (investigate ? .insight : .finesse)
         return CoopActionProposal(command: .attempt(actorID: ownActor, attribute: attribute, difficulty: 11, reason: "\(attribute.rawValue) check"))
     }
 }
@@ -463,11 +368,20 @@ public struct TemplateCoopNarrator: CoopOutcomeNarrating {
     public init() {}
     public func narrate(context: CoopNarrationContext) async throws -> String {
         let scene = context.context.scene.name
-        if let event = context.events.last(where: { if case .rollResolved = $0.payload { return true }; return false }) {
-            if case .rollResolved(_, _, _, let total, let reason) = event.payload { return "In \(scene), the party's \(reason) resolves with a total of \(total)." }
+        let language = context.context.language
+        for event in context.events.reversed() {
+            if case .rollResolved(_, _, _, let total, let reason) = event.payload {
+                return AppLocalization.format("In %@, the party's %@ resolves with a total of %@.", language: language,
+                                              scene, reason, String(total))
+            }
         }
-        if let movement = context.events.first(where: { if case .actorMoved = $0.payload { return true }; return false }), case .actorMoved(_, let destination, _) = movement.payload { return "The party leaves \(scene) and moves toward \(destination)." }
-        return "The party's choice changes the situation in \(scene)."
+        for event in context.events {
+            if case .actorMoved(_, let destination, _) = event.payload {
+                return AppLocalization.format("The party leaves %@ and moves toward %@.", language: language, scene,
+                                              context.context.sceneNames[destination] ?? destination)
+            }
+        }
+        return AppLocalization.format("The party's choice changes the situation in %@.", language: language, scene)
     }
 }
 
@@ -487,15 +401,16 @@ public struct AIProviderCoopNarrator: CoopOutcomeNarrating {
         let dm = context.context.dmContext(target: context.targetNPC, privateMemories: privateMemories)
         let command = PlayerCommand(id: context.submission.commandID, rawText: context.submission.text)
         let action = InterpretedAction(intent: context.targetNPC == nil ? .explore : .social, approach: command.rawText, desiredOutcome: "resolve the party's intention")
+        let language = dm.language
         let explanation = context.events.map { event -> String in
             switch event.payload {
-            case .rollResolved(let expression, _, _, let total, _): return "\(expression) check total: \(total)."
-            case .actorMoved(_, let scene, _): return "Moved to \(scene)."
-            case .damageApplied(_, let amount): return "Target took \(amount) damage."
+            case .rollResolved(let expression, _, _, let total, _): return AppLocalization.format("%@ check total: %@.", language: language, expression, String(total))
+            case .actorMoved(_, let scene, _): return AppLocalization.format("Moved to %@.", language: language, context.context.sceneNames[scene] ?? scene)
+            case .damageApplied(_, let amount): return AppLocalization.format("Target took %@ damage.", language: language, String(amount))
             case .worldFactDiscovered(let fact): return fact
-            case .initiativeStarted: return "Combat began."
-            case .initiativeEnded: return "Combat ended."
-            case .turnEnded: return "The combatant ended their turn."
+            case .initiativeStarted: return AppLocalization.string("Combat began.", language: language)
+            case .initiativeEnded: return AppLocalization.string("Combat ended.", language: language)
+            case .turnEnded: return AppLocalization.string("The combatant ended their turn.", language: language)
             default: return ""
             }
         }.joined(separator: " ")

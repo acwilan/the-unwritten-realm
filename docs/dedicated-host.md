@@ -80,7 +80,7 @@ realm-host start --campaign bell-beneath-the-inn \
 3. Enter `players` on the Mac to see the pending request. Match it to the player in person or over a trusted channel and run `approve <player-id>`.
 4. On the client, choose either unclaimed character and submit an action such as “I inspect the floorboards to find where the bell is ringing.” An authoritative dice result and narration appear in the client’s story. A second client follows the same steps and claims the remaining character.
 
-The host accepts `en`, `es`, `pt`, `fr`, `de`, and `it` for model narration and dialogue when supported by the system model. The starter’s authored scenes, opening, and deterministic narration are English. Difficulty is `easy` or `difficult`. The capacity is one or two players, with a default of two.
+The host chooses the campaign language with `--language en|es|pt|fr|de|it` (default `en`). The choice applies to authored story text, deterministic narration, and the requested language for model narration. All players receive the same story while their interface uses their own language. The saved campaign keeps its language on resume. Existing saves and journal entries keep their original authored and recorded text. Start a new campaign to use the localized starter text throughout. Difficulty is `easy` or `difficult`. The capacity is one or two players, with a default of two.
 
 ## Administer and resume
 

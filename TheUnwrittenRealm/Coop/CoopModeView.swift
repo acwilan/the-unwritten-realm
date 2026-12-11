@@ -8,6 +8,7 @@ public struct CoopModeView: View {
     @State private var showingEndSessionConfirmation = false
     @State private var showingJournal = false
     @State private var showingCampaignDescription = false
+    @State private var selectedCampaignLanguage: AppLanguage?
     @State private var selectedDifficulty: CampaignDifficulty = .easy
     @FocusState private var inputIsFocused: Bool
     @StateObject private var speech = SpeechService()
@@ -61,7 +62,7 @@ public struct CoopModeView: View {
                 }
             }
             .sheet(isPresented: $showingCampaignDescription) {
-                CoopCampaignDescriptionView()
+                CoopCampaignDescriptionView(campaignLanguage: session.projection?.language ?? .english)
             }
             .alert("Co-op", isPresented: Binding(get: { session.errorMessage != nil }, set: { if !$0 { session.errorMessage = nil } })) {
                 Button("OK") { session.errorMessage = nil }
@@ -85,7 +86,18 @@ public struct CoopModeView: View {
                 Text(selectedDifficulty.localizedDescription(in: language))
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Button("Host a co-op campaign", systemImage: "antenna.radiowaves.left.and.right") { session.host(difficulty: selectedDifficulty) }
+                Picker("Campaign language", selection: Binding(
+                    get: { selectedCampaignLanguage ?? language },
+                    set: { selectedCampaignLanguage = $0 }
+                )) {
+                    ForEach(AppLanguage.allCases) { choice in
+                        Text(language.locale.localizedString(forLanguageCode: choice.rawValue) ?? choice.displayName)
+                            .tag(choice)
+                    }
+                }
+                Button("Host a co-op campaign", systemImage: "antenna.radiowaves.left.and.right") {
+                    session.host(difficulty: selectedDifficulty, language: selectedCampaignLanguage ?? language)
+                }
                 Button("Find a nearby host", systemImage: "magnifyingglass") { session.browse() }
             }
             if session.isBrowsing && !session.discoveredPeers.isEmpty {
@@ -148,7 +160,7 @@ public struct CoopModeView: View {
                         Label(AppLocalization.format("Difficulty · %@", language: language, projection.difficulty.localizedDisplayName(in: language)), systemImage: "dial.medium")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.indigo)
-                        if !scene.exits.isEmpty { Text(AppLocalization.format("Exits: %@", language: language, scene.exits.joined(separator: " · "))).font(.caption).foregroundStyle(.secondary) }
+                        if !scene.exits.isEmpty { Text(AppLocalization.format("Exits: %@", language: language, scene.exits.map { projection.world.scenes[$0]?.name ?? $0 }.joined(separator: " · "))).font(.caption).foregroundStyle(.secondary) }
                         if let encounter = projection.encounter {
                             VStack(alignment: .leading, spacing: 4) {
                                 Label(AppLocalization.format("Initiative · Round %@", language: language, String(encounter.round)), systemImage: "timer")
@@ -284,7 +296,7 @@ private struct CoopEventView: View {
         case .playerIntent, .playerRegistered, .playerApproved, .characterClaimed, .narration, .npcMemoriesRecorded:
             return ""
         case .actorMoved(_, let scene, _):
-            return AppLocalization.format("The party moved toward %@.", language: language, scene)
+            return AppLocalization.format("The party moved toward %@.", language: language, projection.world.scenes[scene]?.name ?? scene)
         case .rollResolved(let expression, let dice, let modifier, let total, let reason):
             let diceValues = dice.map(String.init).joined(separator: ", ")
             let modifierText = modifier >= 0 ? "+\(modifier)" : String(modifier)
@@ -306,6 +318,7 @@ private struct CoopEventView: View {
 }
 
 private struct CoopCampaignDescriptionView: View {
+    let campaignLanguage: AppLanguage
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -315,12 +328,14 @@ private struct CoopCampaignDescriptionView: View {
                     CoopIntroSection(
                         icon: "globe.americas.fill",
                         title: "The setting",
-                        text: "The Unwritten Realm is a rain-soaked frontier where old magic has gone quiet, but never truly disappeared. Villages cling to the edges of forests, forgotten roads lead to sealed ruins, and every person you meet has a reason to keep part of the truth hidden."
+                        text: "The Unwritten Realm is a rain-soaked frontier where old magic has gone quiet, but never truly disappeared. Villages cling to the edges of forests, forgotten roads lead to sealed ruins, and every person you meet has a reason to keep part of the truth hidden.",
+                        contentLanguage: campaignLanguage
                     )
                     CoopIntroSection(
                         icon: "book.closed.fill",
                         title: "The story so far",
-                        text: "At the Lantern & Lark, a bell rings beneath the floorboards while rain seals the roads outside. The party has arrived at the beginning of a mystery that will unfold through your shared choices."
+                        text: "At the Lantern & Lark, a bell rings beneath the floorboards while rain seals the roads outside. The party has arrived at the beginning of a mystery that will unfold through your shared choices.",
+                        contentLanguage: campaignLanguage
                     )
                     CoopIntroSection(
                         icon: "person.2.fill",
@@ -344,15 +359,21 @@ private struct CoopCampaignDescriptionView: View {
 private struct CoopIntroSection: View {
     let icon: String
     let title: LocalizedStringKey
-    let text: LocalizedStringKey
+    let text: String
+    var contentLanguage: AppLanguage?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label(title, systemImage: icon)
                 .font(.headline)
                 .foregroundStyle(.indigo)
-            Text(text)
-                .foregroundStyle(.primary)
+            if let contentLanguage {
+                Text(AppLocalization.string(text, language: contentLanguage))
+                    .foregroundStyle(.primary)
+            } else {
+                Text(LocalizedStringKey(text))
+                    .foregroundStyle(.primary)
+            }
         }
     }
 }
@@ -386,7 +407,10 @@ private struct CoopJournalView: View {
                 }
                 Section("Inventory") {
                     if let inventory = character?.inventory, !inventory.isEmpty {
-                        ForEach(inventory, id: \.self) { Text($0) }
+                        ForEach(inventory, id: \.self) { item in
+                            let key = ["rope": "Coil of rope", "healing_potion": "Healing potion"][item] ?? item
+                            Text(AppLocalization.string(key, language: projection.language ?? .english))
+                        }
                     } else {
                         Text("Nothing carried")
                             .foregroundStyle(.secondary)

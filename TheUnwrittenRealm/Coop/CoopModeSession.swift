@@ -16,9 +16,8 @@ public final class CoopModeSession: ObservableObject {
     public private(set) var localPlayerID: CoopPlayerID
     private let installationID: CoopPlayerID
     private var service: CoopHostService?
-    private var transport: (any CoopGameTransport)?
+    private var remote: CoopRemoteSession?
     private var eventTask: Task<Void, Never>?
-    private var hostPeerID: CoopPeerID?
     private var peerNames: [CoopPeerID: String] = [:]
 
     public init(localPlayerID: CoopPlayerID? = nil) {
@@ -27,19 +26,20 @@ public final class CoopModeSession: ObservableObject {
         self.localPlayerID = id
     }
 
-    public func host(difficulty: CampaignDifficulty = .easy) {
+    public func host(difficulty: CampaignDifficulty = .easy, language: AppLanguage = .current) {
         stop()
-        let campaign = CoopStarterCampaign.make(difficulty: difficulty)
+        let campaign = CoopStarterCampaign.make(difficulty: difficulty, language: language)
+        let opening = CoopStarterCampaign.openingEvent(language: language)
         localPlayerID = CoopStarterCampaign.hostPlayerID
         state = campaign
         isHost = true
         let ai = GameSession.defaultAI()
         let runtime = HostGameRuntime(state: campaign,
             interpreter: FallbackCoopInterpreter(primary: AIProviderCoopInterpreter(provider: ai), fallback: DeterministicCoopInterpreter()),
-            narrator: AIProviderCoopNarrator(provider: ai), initialEvents: [CoopStarterCampaign.openingEvent])
+            narrator: AIProviderCoopNarrator(provider: ai), initialEvents: [opening])
         let service = CoopHostService(runtime: runtime, transport: makeTransport(), localPlayer: localPlayerID, capacity: 6)
         self.service = service
-        projection = CoopStateProjection(state: campaign, playerID: localPlayerID, events: [CoopStarterCampaign.openingEvent])
+        projection = CoopStateProjection(state: campaign, playerID: localPlayerID, events: [opening])
         eventTask = Task { [weak self] in
             do {
                 try await service.startDiscovery()
@@ -60,17 +60,32 @@ public final class CoopModeSession: ObservableObject {
     public func browse() {
         stop()
         isBrowsing = true
-        let transport = makeTransport()
-        self.transport = transport
+        let remote = CoopRemoteSession(transport: makeTransport(), playerID: localPlayerID, displayName: "Player")
+        self.remote = remote
         eventTask = Task { [weak self] in
             do {
-                try await transport.startBrowsing()
-                for await event in transport.events {
-                    guard let self, self.transport === transport else { return }
-                    await self.handle(event, using: transport)
+                try await remote.browse()
+                for await event in remote.events {
+                    guard let self, self.remote === remote else { return }
+                    switch event {
+                    case .discoveryChanged:
+                        self.peerNames = remote.peers
+                        self.discoveredPeers = remote.peers.keys.sorted { remote.peers[$0, default: $0] < remote.peers[$1, default: $1] }
+                    case .projection(let update): self.apply(update)
+                    case .response(let response):
+                        if !response.accepted { self.errorMessage = response.reason }
+                    case .disconnected:
+                        self.projection = nil
+                        self.errorMessage = "The host ended the co-op session."
+                    case .admissionNotice(let reason):
+                        self.projection = nil
+                        self.errorMessage = reason
+                    case .failure(let message): self.errorMessage = message
+                    case .awaitingAdmission: break
+                    }
                 }
             } catch {
-                if self?.transport === transport { self?.errorMessage = error.localizedDescription }
+                if self?.remote === remote { self?.errorMessage = error.localizedDescription }
             }
         }
     }
@@ -78,12 +93,7 @@ public final class CoopModeSession: ObservableObject {
     public func displayName(for peer: CoopPeerID) -> String { peerNames[peer] ?? peer }
 
     public func invite(_ peer: CoopPeerID) {
-        guard let transport else { return }
-        hostPeerID = peer
-        Task {
-            do { try await transport.invite(peerID: peer) }
-            catch { if self.transport === transport { errorMessage = error.localizedDescription } }
-        }
+        performRemote { try await $0.invite(peer) }
     }
 
     public func approve(_ player: CoopPlayerID) {
@@ -113,19 +123,19 @@ public final class CoopModeSession: ObservableObject {
                 }
             }
         } else {
-            sendToHost(.intent(submission), campaign: projection.campaignID)
+            performRemote { try await $0.submit(text) }
         }
     }
 
     public func claim(_ character: CoopCharacterID) {
-        guard let projection else { return }
+        guard projection != nil else { return }
         if let service {
             Task {
                 do { try await service.claimLocal(character) }
                 catch { if self.service === service { errorMessage = error.localizedDescription } }
             }
         } else {
-            sendToHost(.characterClaim(playerID: localPlayerID, characterID: character, commandID: UUID()), campaign: projection.campaignID)
+            performRemote { try await $0.claim(character) }
         }
     }
 
@@ -133,9 +143,9 @@ public final class CoopModeSession: ObservableObject {
         eventTask?.cancel()
         eventTask = nil
         if let service { Task { try? await service.stop() } }
-        if let transport { Task { await transport.disconnect() } }
+        if let remote { Task { await remote.stop() } }
         service = nil
-        transport = nil
+        remote = nil
         state = nil
         projection = nil
         localPlayerID = installationID
@@ -145,7 +155,6 @@ public final class CoopModeSession: ObservableObject {
         discoveredPeers = []
         peerNames = [:]
         pendingPlayers = [:]
-        hostPeerID = nil
     }
 
     private func refresh(_ service: CoopHostService) async {
@@ -167,51 +176,11 @@ public final class CoopModeSession: ObservableObject {
         #endif
     }
 
-    private func sendToHost(_ message: CoopTransportMessage, campaign: UUID) {
-        guard let transport, let hostPeerID else { return }
+    private func performRemote(_ operation: @escaping @MainActor (CoopRemoteSession) async throws -> Void) {
+        guard let remote else { return }
         Task {
-            do { try await send(message, campaign: campaign, to: hostPeerID, using: transport) }
-            catch { if self.transport === transport { errorMessage = error.localizedDescription } }
-        }
-    }
-
-    private func send(_ message: CoopTransportMessage, campaign: UUID, to peer: CoopPeerID, using transport: any CoopGameTransport) async throws {
-        let envelope = CoopWireEnvelope(sessionID: campaign, senderPeerID: transport.peerID, payload: message)
-        try await transport.send(CoopWireCodec.encode(envelope), to: .peers([peer]), reliability: .reliable)
-    }
-
-    private func handle(_ event: CoopTransportEvent, using transport: any CoopGameTransport) async {
-        switch event {
-        case .discovered(let peer, let name):
-            if peerNames.updateValue(name, forKey: peer) == nil { discoveredPeers.append(peer) }
-        case .lost(let peer):
-            discoveredPeers.removeAll { $0 == peer }
-            peerNames.removeValue(forKey: peer)
-        case .failed(let message):
-            errorMessage = message
-        case .connected(let peer) where peer == hostPeerID:
-            do { try await send(.joinRequest(displayName: "Player", playerID: localPlayerID, protocolVersion: 1), campaign: UUID(), to: peer, using: transport) }
-            catch { if self.transport === transport { errorMessage = error.localizedDescription } }
-        case .disconnected(let peer) where peer == hostPeerID:
-            hostPeerID = nil
-            projection = nil
-            errorMessage = "The host ended the co-op session."
-        case .received(let peer, let data) where peer == hostPeerID:
-            guard let envelope = try? CoopWireCodec.decode(data), envelope.protocolVersion == 1 else { return }
-            switch envelope.payload {
-            case .stateProjection(let update):
-                apply(update)
-            case .hostResponse(let response):
-                apply(response.projection)
-                if !response.accepted { errorMessage = response.reason }
-            case .admissionNotice(let reason):
-                projection = nil
-                errorMessage = reason
-            default:
-                break
-            }
-        default:
-            break
+            do { try await operation(remote) }
+            catch { if self.remote === remote { self.errorMessage = error.localizedDescription } }
         }
     }
 

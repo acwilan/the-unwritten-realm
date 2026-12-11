@@ -9,6 +9,8 @@ on:
       - "TheUnwrittenRealm.xcodeproj/**"
       - "RealmHost/**"
       - "RealmHostTests/**"
+      - "RealmPlayer/**"
+      - "RealmPlayerTests/**"
       - ".github/workflows/ios.yml"
   pull_request:
     paths:
@@ -17,6 +19,8 @@ on:
       - "TheUnwrittenRealm.xcodeproj/**"
       - "RealmHost/**"
       - "RealmHostTests/**"
+      - "RealmPlayer/**"
+      - "RealmPlayerTests/**"
       - ".github/workflows/ios.yml"
 
 permissions:
@@ -98,3 +102,15 @@ jobs:
 
       - name: Smoke-test CLI lifecycle
         run: python3 RealmHostTests/smoke.py "$RUNNER_TEMP/RealmHost/Build/Products/Debug/realm-host"
+
+
+  macos-player:
+    name: macOS campaign player
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build and test the player
+        run: >-
+          xcodebuild -project "$PROJECT" -scheme realm-player
+          -destination 'platform=macOS,arch=arm64'
+          -derivedDataPath "$RUNNER_TEMP/RealmPlayer" test

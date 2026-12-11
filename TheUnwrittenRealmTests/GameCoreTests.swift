@@ -308,6 +308,45 @@ final class GameCoreTests: XCTestCase {
         XCTAssertFalse(difficultSnapshot.world.facts.contains("A successful insight check revealed progress."))
     }
 
+    func testCoopHostLocalizesSharedStoryAndPreservesLegacyProjectionDecoding() async throws {
+        let hosted = try CoopHostCampaign.create(language: .spanish, dedicated: false)
+        XCTAssertEqual(hosted.state.world.scenes["inn"]?.name, "La Linterna y la Alondra")
+        XCTAssertEqual(hosted.state.world.scenes["cellar"]?.name, "El sótano")
+        XCTAssertEqual(hosted.state.quests["bell"], "Descubre por qué ha empezado a sonar la campana bajo la posada.")
+        guard case .narration(let opening) = hosted.events.first?.payload else {
+            return XCTFail("The campaign should open with narration.")
+        }
+        XCTAssertTrue(opening.hasPrefix("La lluvia repiquetea"))
+
+        let runtime = HostGameRuntime(state: hosted.state, dice: ScriptedCoopDice([20]), initialEvents: hosted.events)
+        let result = await runtime.receive(CoopPlayerIntentSubmission(campaignID: hosted.state.campaignID,
+            playerID: CoopStarterCampaign.hostPlayerID, baseRevision: hosted.state.revision, text: "Inspecciono el suelo"))
+        XCTAssertTrue(result.accepted)
+        XCTAssertEqual(result.projection.language, .spanish)
+        XCTAssertTrue(result.events.contains {
+            if case .narration(let text) = $0.payload {
+                return text.contains("prueba de perspicacia") && text.contains("La Linterna y la Alondra")
+            }
+            return false
+        })
+
+        let travel = await runtime.receive(CoopPlayerIntentSubmission(campaignID: hosted.state.campaignID,
+            playerID: CoopStarterCampaign.hostPlayerID, baseRevision: result.projection.revision, text: "Voy a El sótano"))
+        XCTAssertTrue(travel.accepted)
+        XCTAssertEqual(travel.projection.world.currentSceneID, "cellar")
+        XCTAssertTrue(travel.events.contains {
+            if case .narration(let text) = $0.payload { return text.contains("El sótano") }
+            return false
+        })
+
+        let bytes = try JSONEncoder().encode(result.projection)
+        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        legacy.removeValue(forKey: "language")
+        let oldProjection = try JSONDecoder().decode(CoopStateProjection.self, from: JSONSerialization.data(withJSONObject: legacy))
+        XCTAssertNil(oldProjection.language)
+        XCTAssertEqual(oldProjection.visibleEvents, result.projection.visibleEvents)
+    }
+
     func testCoopProjectionIncludesOpeningNarration() async {
         let initial = CoopStarterCampaign.make()
         let runtime = HostGameRuntime(state: initial, initialEvents: [CoopStarterCampaign.openingEvent])

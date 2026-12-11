@@ -217,6 +217,14 @@ public struct PlayerCharacter: Codable, Equatable, Sendable {
     }
 }
 
+public struct MemoryCandidate: Codable, Equatable, Sendable {
+    public let subject: String
+    public let participants: [String]
+    public let importance: Int
+    public let emotionalAssociation: String
+    public let text: String
+}
+
 public struct Memory: Codable, Identifiable, Equatable, Sendable {
     public let id: UUID
     public let subject: String

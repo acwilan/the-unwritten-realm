@@ -241,7 +241,7 @@ struct RealmHostCLI {
                   (1...CoopStarterCampaign.dedicatedCapacity).contains(capacity) else {
                 throw CoopRuntimeError("Use campaign bell-beneath-the-inn, difficulty easy or difficult, language en/es/pt/fr/de/it, and 1–2 players.")
             }
-            let name = options.values["--name"] ?? CoopStarterCampaign.title
+            let name = options.values["--name"] ?? CoopStarterCampaign.localizedTitle(in: language)
             guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   name.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else {
                 throw CoopRuntimeError("Enter a nonempty campaign name without control characters.")

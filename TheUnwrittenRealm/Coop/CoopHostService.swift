@@ -28,7 +28,7 @@ public struct CoopHostCampaign: Sendable {
     public static func create(difficulty: CampaignDifficulty = .easy, language: AppLanguage = .english,
                               dedicated: Bool, store: JSONCoopCampaignJournalStore? = nil) throws -> Self {
         let campaign = Self(state: CoopStarterCampaign.make(difficulty: difficulty, dedicated: dedicated, language: language),
-                            events: [CoopStarterCampaign.openingEvent])
+                            events: [CoopStarterCampaign.openingEvent(language: language)])
         try campaign.initialize(store: store)
         return campaign
     }

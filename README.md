@@ -6,6 +6,8 @@ The Unwritten Realm is a native iOS text adventure. You describe what your chara
 
 Local co-op is a separate mode from the original single-player campaign. From the home screen (or the campaign menu), choose **Local Co-op**. On one iPhone or iPad, choose **Host a co-op campaign**; on each other device, choose **Find a nearby host**, select the host, wait for approval, and choose an unclaimed character. An iPhone, iPad, or Mac can host **The Bell Beneath the Inn** through Multipeer Connectivity. The host owns the authoritative co-op state, dice, event journal, and rules resolution. Clients submit text intentions and receive audience-filtered projections.
 
+On iPhone and iPad, the host can choose the campaign language when starting co-op. It defaults to the host app’s language. Everyone gets the same campaign text and narration, while each device uses its own language for menus.
+
 The host and all approved players should remain in the co-op story view while playing. **Leave** exits only the current device; **End Session** on the host disconnects all players and returns each device to its previous campaign. The host automatically synchronizes the latest campaign projection to every approved player after each action.
 
 The co-op core is intentionally independent of the existing single-player `CampaignState`: `HostGameRuntime` serializes commands, `CoopCampaignState` is replayable from typed events, `CoopStateProjection` removes unauthorized event data before encoding, and `JSONCoopCampaignJournalStore` provides a snapshot/journal seam for recovery. Simulator and unit-test paths use the loopback transport; nearby-device verification requires two physical devices with local networking permission enabled.
@@ -26,6 +28,20 @@ realm-host start --name "Friday Campaign"
 Use `players` and `approve <player-id>` in the host terminal to admit players.
 See the [dedicated host guide](docs/dedicated-host.md) for installation, joining,
 saving, resuming, and troubleshooting.
+
+## Play a campaign from a Mac
+
+`realm-player` joins nearby dedicated or iPhone/iPad co-op hosts on macOS 26 or
+later. Play interactively or use the persistent JSON Lines interface from an
+external program.
+
+```sh
+realm-player discover
+realm-player join --host "Friday Campaign" --name "Explorer"
+```
+
+See the [campaign player guide](docs/campaign-player.md) for installation,
+terminal commands, the JSONL schema, and a Python example.
 
 ## End-user guide
 
