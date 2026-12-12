@@ -27,7 +27,7 @@ realm-host start --name "Friday Campaign"
 
 Use `players` and `approve <player-id>` in the host terminal to admit players.
 See the [dedicated host guide](docs/dedicated-host.md) for installation, joining,
-saving, resuming, and troubleshooting.
+saving, resuming, private HTTP and MCP management, and troubleshooting.
 
 ## Play a campaign from a Mac
 

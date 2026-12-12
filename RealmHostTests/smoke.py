@@ -1,9 +1,14 @@
 """Smoke-test the standalone process with the deterministic provider."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+import http.client
 import json
 from pathlib import Path
+import secrets
+import select
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -189,6 +194,163 @@ def test_custom_campaigns(binary, data):
     cli("campaigns", "delete", "--campaign", campaign)
 
 
+def test_management(binary, data):
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+    token = secrets.token_hex(32)
+    token_file = data.parent / "management-token"
+    token_file.touch(mode=0o600)
+    token_file.write_text(token + "\n")
+
+    def request(method, path, payload=None, *, raw=None, authorization=token, content_type="application/json"):
+        headers = {}
+        if authorization:
+            headers["Authorization"] = "Bearer " + authorization
+        body = raw if raw is not None else json.dumps(payload) if payload is not None else None
+        if body is not None:
+            headers["Content-Type"] = content_type
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=12)
+        try:
+            conn.request(method, "/v1/" + path, body=body, headers=headers)
+            response = conn.getresponse()
+            content = response.read()
+            assert response.getheader("Cache-Control") == "no-store"
+            return response.status, json.loads(content) if content else None
+        finally:
+            conn.close()
+
+    def expect(code, method, path, payload=None, **kwargs):
+        status, result = request(method, path, payload, **kwargs)
+        assert status == code, (status, result, method, path)
+        return result
+
+    log = data.parent / "management.log"
+    with log.open("w") as output, subprocess.Popen(
+        [binary, "serve", "--token-file", str(token_file), "--port", str(port), "--data-dir", str(data)],
+        stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
+    ) as host:
+        try:
+            for _ in range(100):
+                try:
+                    assert expect(200, "GET", "status") == {"state": "idle"}
+                    break
+                except ConnectionRefusedError:
+                    if host.poll() is not None:
+                        raise RuntimeError(log.read_text())
+                    time.sleep(0.05)
+            else:
+                raise RuntimeError(log.read_text())
+
+            listeners = subprocess.check_output(
+                ["/usr/sbin/lsof", "-nP", "-a", "-p", str(host.pid), "-iTCP", "-sTCP:LISTEN"], text=True
+            )
+            assert "127.0.0.1:" + str(port) + " (LISTEN)" in listeners
+            assert "*:" + str(port) not in listeners
+            assert expect(401, "GET", "status", authorization=None)["code"] == "unauthorized"
+            expect(401, "GET", "missing", authorization="a" * 64)
+            token_file.chmod(0o644)
+            bad_token = subprocess.run([binary, "mcp", "--token-file", str(token_file)],
+                                       capture_output=True, text=True, timeout=10)
+            token_file.chmod(0o600)
+            assert bad_token.returncode != 0 and bad_token.stdout == "" and "0600" in bad_token.stderr
+            assert token not in bad_token.stderr
+            expect(404, "GET", "missing")
+            assert expect(415, "POST", "sessions", {}, content_type="text/plain")["code"] == "unsupported_media_type"
+            expect(400, "POST", "sessions", raw="{")
+            assert expect(413, "POST", "sessions", raw=b"x" * 1_048_577)["code"] == "body_too_large"
+            expect(413, "GET", "status", raw=b"x" * 1_048_577)
+            expect(404, "POST", "sessions/resume", {"saveID": str(uuid.uuid4()), "provider": "deterministic"})
+            assert expect(200, "GET", "status")["state"] == "idle"
+            definition = json.loads(
+                (Path(__file__).resolve().parents[1] / "docs/examples/signal-at-low-tide.json").read_text()
+            )
+            path = "campaigns/" + definition["id"]
+            expect(400, "PUT", path, {**definition, "startingSceneID": "missing"})
+            expect(400, "PUT", "campaigns/other-id", definition)
+            expect(204, "PUT", path, definition)
+
+            launch = {"provider": "deterministic", "definitionID": definition["id"], "language": "es"}
+            with ThreadPoolExecutor(max_workers=2) as threads:
+                results = list(threads.map(lambda _: request("POST", "sessions", launch), range(2)))
+            assert sorted(status for status, _ in results) == [201, 409], results
+            started = next(value["session"] for status, value in results if status == 201)
+            session_path = "sessions/" + started["id"]
+            save_id = started["campaignID"]
+            assert expect(200, "GET", session_path + "/players") == {"pending": [], "admitted": []}
+            for action in ("approve", "reject", "kick"):
+                expect(404, "POST", f"{session_path}/players/{uuid.uuid4()}/{action}")
+            expect(409, "PUT", path, definition)
+            expect(409, "DELETE", path)
+            expect(204, "POST", session_path + "/save")
+            expect(204, "DELETE", session_path)
+            assert expect(200, "GET", "status") == {"state": "idle"}
+            expect(204, "DELETE", path)
+            saves = expect(200, "GET", "campaigns")["saves"]
+            assert [save["id"] for save in saves] == [save_id]
+
+            resumed = expect(201, "POST", "sessions/resume", {"saveID": save_id, "provider": "deterministic"})["session"]
+            assert resumed["campaignID"] == save_id and resumed["id"] != started["id"] and resumed["language"] == "es"
+            expect(404, "DELETE", session_path)
+            test_mcp(binary, token_file, port, resumed["id"])
+
+            host.send_signal(signal.SIGTERM)
+            assert host.wait(timeout=15) == 0, log.read_text()
+            output.flush()
+            assert "Session stopped" in log.read_text()
+            assert token not in log.read_text()
+        finally:
+            if host.poll() is None:
+                host.kill()
+                host.wait()
+
+    with running_host(binary, data, "resume", "--save", save_id):
+        pass
+
+
+def test_mcp(binary, token_file, port, session):
+    with subprocess.Popen(
+        [binary, "mcp", "--token-file", str(token_file), "--api-url", f"http://127.0.0.1:{port}"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+    ) as bridge:
+        def send(method, params=None, identifier=None):
+            message = {"jsonrpc": "2.0", "method": method}
+            if params is not None:
+                message["params"] = params
+            if identifier is not None:
+                message["id"] = identifier
+            bridge.stdin.write(json.dumps(message) + "\n")
+            bridge.stdin.flush()
+            if identifier is None:
+                return None
+            assert select.select([bridge.stdout], [], [], 10)[0], method
+            response = json.loads(bridge.stdout.readline())
+            assert response["id"] == identifier and "result" in response, response
+            return response["result"]
+
+        try:
+            send("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
+                                "clientInfo": {"name": "realm-host-smoke", "version": "1"}}, 1)
+            send("notifications/initialized")
+            tools = {item["name"]: item for item in send("tools/list", {}, 2)["tools"]}
+            assert len(tools) == 12 and tools["realm_status"]["annotations"]["readOnlyHint"]
+            assert tools["realm_stop_session"]["annotations"]["destructiveHint"]
+            status = send("tools/call", {"name": "realm_status", "arguments": {}}, 3)
+            assert status["structuredContent"]["session"]["id"] == session
+            args = {"name": "realm_checkpoint", "arguments": {"sessionID": session}}
+            assert send("tools/call", args, 4)["structuredContent"] == {"ok": True}
+            args["arguments"]["sessionID"] = str(uuid.uuid4())
+            result = send("tools/call", args, 5)
+            assert result["isError"] and result["structuredContent"]["code"] == "not_found"
+            bridge.stdin.close()
+            assert bridge.wait(timeout=10) == 0
+            assert bridge.stdout.read() == ""
+        finally:
+            if bridge.poll() is None:
+                bridge.kill()
+                bridge.wait()
+
+
 def main(binary):
     assert "realm-host resume" in subprocess.check_output([binary, "--help"], text=True)
     with tempfile.TemporaryDirectory(prefix="realm-host-smoke-") as temp:
@@ -222,7 +384,8 @@ def main(binary):
         custom_data = data / "custom"
         custom_data.mkdir()
         test_custom_campaigns(binary, custom_data)
-    print("CLI smoke passed (default and custom sessions, catalog, live locks, resume, and interactive commands).")
+        test_management(binary, data / "managed")
+    print("CLI, management API, and MCP smoke tests passed.")
 
 
 if __name__ == "__main__":

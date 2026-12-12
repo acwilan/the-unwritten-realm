@@ -18,7 +18,7 @@ products="$work/build/Build/Products/Release"
 
 xcodebuild -project "$root/TheUnwrittenRealm.xcodeproj" \
     -scheme realm-host -configuration Release -destination 'generic/platform=macOS' \
-    -derivedDataPath "$work/build" ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO build
+    -derivedDataPath "$work/build" -disableAutomaticPackageResolution ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO build
 
 mkdir -p "$stage"
 install -m 755 "$products/realm-host" "$stage/realm-host"

@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-enum HostProvider: String {
+enum HostProvider: String, Codable, Sendable {
     case foundationModels = "foundation-models"
     case deterministic
 
@@ -11,12 +11,12 @@ enum HostProvider: String {
         case .available: return .foundationModels
         case .unavailable(let reason):
             if fallback { return .deterministic }
-            throw CoopRuntimeError("Foundation Models unavailable: \(reason) Use --provider deterministic or --fallback deterministic to opt in to deterministic hosting.")
+            throw HostFailure.unavailable("Foundation Models unavailable: \(reason) Use --provider deterministic or --fallback deterministic to opt in to deterministic hosting.")
         }
     }
 }
 
-private struct HostOptions {
+struct HostOptions: Sendable {
     let command: String
     let campaignAction: String?
     var values: [String: String] = [:]
@@ -43,6 +43,8 @@ private struct HostOptions {
             case "delete": allowed = common.union(["--campaign"])
             default: allowed = common
             }
+        case "serve": allowed = common.union(["--port", "--token-file", "--verbosity", "--jsonl"])
+        case "mcp": allowed = ["--api-url", "--token-file"]
         case "doctor": allowed = common
         case "help", "--help", "-h": allowed = []
         default: throw CoopRuntimeError("Unknown command \(command). See realm-host --help.")
@@ -60,6 +62,12 @@ private struct HostOptions {
         if flags.contains("--non-interactive"), !flags.contains("--auto-approve") {
             throw CoopRuntimeError("--non-interactive requires --auto-approve for player admission.")
         }
+    }
+
+    init(command: String, values: [String: String]) {
+        self.command = command
+        campaignAction = nil
+        self.values = values
     }
 
     var directory: URL {
@@ -82,13 +90,13 @@ private struct HostOptions {
     }
 }
 
-private struct HostSaveSettings: Codable {
+struct HostSaveSettings: Codable {
     let name: String
     let maxPlayers: Int
     let definitionID: String?
 }
 
-private final class SaveLock {
+final class SaveLock: Sendable {
     private let descriptor: Int32
 
     init(directory: URL) throws {
@@ -96,15 +104,64 @@ private final class SaveLock {
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
             close(fd)
-            throw CoopRuntimeError("Unable to lock this campaign. Check whether another host is using the save.")
+            throw HostFailure.conflict("Another host is using this save.")
         }
         descriptor = fd
     }
 
+    func unlock() { _ = flock(descriptor, LOCK_UN) }
+
     deinit { close(descriptor) }
 }
 
-private final class HostLog: @unchecked Sendable {
+enum HostFailure: LocalizedError {
+    case invalid(String)
+    case missing(String)
+    case conflict(String)
+    case unavailable(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .invalid(let message), .missing(let message), .conflict(let message), .unavailable(let message):
+            message
+        }
+    }
+}
+
+struct DedicatedSession: Sendable {
+    let service: CoopHostService
+    let campaignID: UUID
+    let name: String
+    let definitionID: String?
+    let provider: HostProvider
+    let language: AppLanguage
+    let log: HostLog
+    let saveLock: SaveLock
+    let definitionLock: HostCampaignDefinitionLock?
+
+    func releaseLocks() {
+        saveLock.unlock()
+        definitionLock?.unlock()
+    }
+
+    func observe(onUnavailable: @escaping @Sendable (String) -> Void) -> Task<Void, Never> {
+        let session = service.sessionID
+        log.emit("INFO", "Campaign \(name) [\(campaignID)] · \(language.displayName) · \(provider.rawValue)",
+                 campaign: campaignID, session: session)
+        return Task { [service, log, campaignID] in
+            for await event in service.activities {
+                switch event {
+                case .changed(let message): log.emit("HOST", message, campaign: campaignID, session: session)
+                case .failed(let message): log.emit("ERROR", message, campaign: campaignID, session: session)
+                case .unavailable(let message): onUnavailable(message)
+                case .stopped: log.emit("HOST", "Session stopped", campaign: campaignID, session: session)
+                }
+            }
+        }
+    }
+}
+
+final class HostLog: @unchecked Sendable {
     enum Verbosity: String { case quiet, normal, verbose }
     private let lock = NSLock()
     private let verbosity: Verbosity
@@ -161,6 +218,10 @@ struct RealmHostCLI {
         do {
             let options = try HostOptions(Array(CommandLine.arguments.dropFirst()))
             switch options.command {
+            #if !REALM_HOST_TESTS
+            case "serve": try await HostHTTP.serve(options)
+            case "mcp": try await HostMCP.run(options)
+            #endif
             case "doctor": try await doctor(options)
             case "campaigns": try manageCampaigns(options)
             case "start", "resume": try await host(options)
@@ -233,17 +294,30 @@ struct RealmHostCLI {
     private static func list(_ directory: URL, catalog: HostCampaignCatalog) throws {
         try printDefinitions(catalog)
         print("Saved campaigns")
-        guard FileManager.default.fileExists(atPath: directory.path) else { return }
-        let saves = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-        for save in saves.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
-            guard UUID(uuidString: save.lastPathComponent) != nil,
-                  FileManager.default.fileExists(atPath: JSONCoopCampaignJournalStore(directory: save).snapshotURL.path) else { continue }
-            let settings = try? JSONDecoder().decode(HostSaveSettings.self, from: Data(contentsOf: save.appending(path: "host.json")))
-            print("  \(save.lastPathComponent)  \(settings?.name ?? CoopStarterCampaign.title)")
+        for save in try savedCampaigns(in: directory) {
+            print("  \(save.id)  \(save.name)")
         }
     }
 
-    private static func host(_ options: HostOptions) async throws {
+    struct SavedCampaign: Encodable {
+        let id: UUID
+        let name: String
+        let definitionID: String?
+    }
+
+    static func savedCampaigns(in directory: URL) throws -> [SavedCampaign] {
+        guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
+        let saves = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        return saves.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }).compactMap { save in
+            guard let id = UUID(uuidString: save.lastPathComponent),
+                  FileManager.default.fileExists(atPath: JSONCoopCampaignJournalStore(directory: save).snapshotURL.path) else { return nil }
+            let settings = try? JSONDecoder().decode(HostSaveSettings.self, from: Data(contentsOf: save.appending(path: "host.json")))
+            return SavedCampaign(id: id, name: settings?.name ?? CoopStarterCampaign.title,
+                                 definitionID: settings?.definitionID)
+        }
+    }
+
+    static func prepareSession(_ options: HostOptions, transport: (any CoopGameTransport)? = nil) throws -> DedicatedSession {
         let provider = try options.provider()
         let log = try HostLog(options: options)
         let campaign: CoopCampaignState
@@ -259,7 +333,7 @@ struct RealmHostCLI {
             }
             let directory = options.directory.appending(path: save.uuidString, directoryHint: .isDirectory)
             store = JSONCoopCampaignJournalStore(directory: directory)
-            guard FileManager.default.fileExists(atPath: store.snapshotURL.path) else { throw CoopRuntimeError("Save \(save) was not found in \(options.directory.path).") }
+            guard FileManager.default.fileExists(atPath: store.snapshotURL.path) else { throw HostFailure.missing("Saved campaign not found.") }
             saveLock = try SaveLock(directory: directory)
             let settingsURL = directory.appending(path: "host.json")
             let savedSettings: HostSaveSettings?
@@ -282,16 +356,16 @@ struct RealmHostCLI {
             let rosterSize = definition.characters.count
             guard let difficulty = CampaignDifficulty(rawValue: options.values["--difficulty"] ?? "easy"),
                   let language = AppLanguage(rawValue: options.values["--language"] ?? "en") else {
-                throw CoopRuntimeError("Use difficulty easy or difficult and language en/es/pt/fr/de/it.")
+                throw HostFailure.invalid("Use difficulty easy or difficult and language en/es/pt/fr/de/it.")
             }
             guard let capacity = Int(options.values["--max-players"] ?? String(rosterSize)),
                   (1...rosterSize).contains(capacity) else {
-                throw CoopRuntimeError("Use --max-players between 1 and \(rosterSize) for campaign '\(id)'.")
+                throw HostFailure.invalid("Use --max-players between 1 and \(rosterSize) for campaign '\(id)'.")
             }
             let name = options.values["--name"] ?? definition.title(in: language)
             guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   name.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else {
-                throw CoopRuntimeError("Enter a nonempty campaign name without control characters.")
+                throw HostFailure.invalid("Enter a nonempty campaign name without control characters.")
             }
             settings = HostSaveSettings(name: name, maxPlayers: capacity, definitionID: id)
             let created = CoopHostCampaign(state: definition.make(difficulty: difficulty, language: language),
@@ -303,10 +377,14 @@ struct RealmHostCLI {
             saveLock = try SaveLock(directory: directory)
             store = JSONCoopCampaignJournalStore(directory: directory)
             history = created.events
-            try JSONEncoder().encode(settings).write(to: directory.appending(path: "host.json"), options: .withoutOverwriting)
-            try created.initialize(store: store)
+            do {
+                try JSONEncoder().encode(settings).write(to: directory.appending(path: "host.json"), options: .withoutOverwriting)
+                try created.initialize(store: store)
+            } catch {
+                try? FileManager.default.removeItem(at: directory)
+                throw error
+            }
         }
-        defer { withExtendedLifetime((saveLock, definitionLock)) {} }
 
         let session = UUID()
         let interpreter: any CoopIntentInterpreting
@@ -338,8 +416,17 @@ struct RealmHostCLI {
             displayName.append(character)
         }
         displayName += " " + session.uuidString.prefix(4)
-        let service = CoopHostService(sessionID: session, runtime: runtime, transport: MultipeerGameTransport(displayName: displayName),
+        let service = CoopHostService(sessionID: session, runtime: runtime, transport: transport ?? MultipeerGameTransport(displayName: displayName),
                                       capacity: settings.maxPlayers, autoApprove: options.flags.contains("--auto-approve"))
+        return DedicatedSession(service: service, campaignID: campaign.campaignID, name: settings.name,
+                                definitionID: settings.definitionID, provider: provider, language: campaign.language,
+                                log: log, saveLock: saveLock, definitionLock: definitionLock)
+    }
+
+    private static func host(_ options: HostOptions) async throws {
+        let hosted = try prepareSession(options)
+        let service = hosted.service
+        defer { hosted.releaseLocks() }
         let (inputs, input) = AsyncStream<HostInput>.makeStream()
         let signals = [SIGINT, SIGTERM].map { number in
             signal(number, SIG_IGN)
@@ -360,21 +447,7 @@ struct RealmHostCLI {
             }
         }
 
-        log.emit("INFO", "Campaign \(settings.name) [\(campaign.campaignID)] · \(campaign.language.displayName) · \(provider.rawValue)", campaign: campaign.campaignID, session: session)
-        let events = Task {
-            for await event in service.activities {
-                switch event {
-                case .changed(let message):
-                    log.emit("HOST", message, campaign: campaign.campaignID, session: session)
-                case .failed(let message):
-                    log.emit("ERROR", message, campaign: campaign.campaignID, session: session)
-                case .unavailable(let message):
-                    input.yield(.failed(message))
-                case .stopped:
-                    log.emit("HOST", "Session stopped", campaign: campaign.campaignID, session: session)
-                }
-            }
-        }
+        let events = hosted.observe { input.yield(.failed($0)) }
         do {
             try await service.startDiscovery()
             commands: for await item in inputs {
@@ -427,6 +500,9 @@ struct RealmHostCLI {
     private static let usage = """
     realm-host --help
     realm-host doctor [--data-dir PATH]
+    realm-host serve --token-file PATH [--port PORT] [--data-dir PATH]
+                     [--verbosity quiet|normal|verbose] [--jsonl PATH]
+    realm-host mcp --token-file PATH [--api-url URL]
     realm-host campaigns list [--data-dir PATH]
     realm-host campaigns upsert --file PATH [--data-dir PATH]
     realm-host campaigns delete --campaign ID [--data-dir PATH]

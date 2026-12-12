@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 
 /// The lock file is stable even when the corresponding definition file is replaced or deleted.
-final class HostCampaignDefinitionLock {
+final class HostCampaignDefinitionLock: Sendable {
     private let descriptor: Int32
 
     init(file: URL, id: String, exclusive: Bool) throws {
@@ -19,12 +19,14 @@ final class HostCampaignDefinitionLock {
             if code == EWOULDBLOCK {
                 let action = exclusive ? "Stop sessions using this campaign and retry after any other catalog operation finishes."
                                        : "A catalog operation is changing this campaign. Retry when it finishes."
-                throw CoopRuntimeError("Campaign '\(id)' is locked. \(action)")
+                throw HostFailure.conflict("Campaign '\(id)' is locked. \(action)")
             }
             throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
         }
         descriptor = fd
     }
+
+    func unlock() { _ = flock(descriptor, LOCK_UN) }
 
     deinit { close(descriptor) }
 }
@@ -68,8 +70,20 @@ struct HostCampaignCatalog {
         guard try exists(source, type: S_IFREG) else {
             throw CoopRuntimeError("Campaign file was not found at \(source.path).")
         }
-        let data = try Data(contentsOf: source)
-        let definition = try CoopCampaignDefinition.read(source, data: data)
+        return try upsert(data: Data(contentsOf: source), source: source)
+    }
+
+    func upsert(data: Data, expectedID: String? = nil, source: URL = URL(fileURLWithPath: "campaign.json")) throws -> String {
+        let definition: CoopCampaignDefinition
+        do {
+            definition = try CoopCampaignDefinition.read(source, data: data)
+        } catch {
+            guard expectedID != nil else { throw error }
+            throw HostFailure.invalid("Invalid campaign definition.")
+        }
+        if let expectedID, expectedID != definition.id {
+            throw HostFailure.invalid("The definition ID must match the URL.")
+        }
         let lock = try lock(definition.id, exclusive: true)
         defer { withExtendedLifetime(lock) {} }
         let target = try definitionFile(definition.id, createDirectory: true)
@@ -131,11 +145,11 @@ struct HostCampaignCatalog {
     }
 
     private func validateCustomID(_ id: String) throws {
-        guard CoopCampaignDefinition.isValidID(id) else { throw CoopRuntimeError("Invalid campaign ID '\(id)'.") }
-        guard id != CoopStarterCampaign.definitionID else { throw CoopRuntimeError("The bundled campaign '\(id)' is protected.") }
+        guard CoopCampaignDefinition.isValidID(id) else { throw HostFailure.invalid("Invalid campaign ID '\(id)'.") }
+        guard id != CoopStarterCampaign.definitionID else { throw HostFailure.conflict("The bundled campaign '\(id)' is protected.") }
     }
 
-    private func unknown(_ id: String) -> CoopRuntimeError {
-        CoopRuntimeError("Unknown campaign '\(id)'. See realm-host campaigns list.")
+    private func unknown(_ id: String) -> HostFailure {
+        HostFailure.missing("Unknown campaign '\(id)'. See realm-host campaigns list.")
     }
 }

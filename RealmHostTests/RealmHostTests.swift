@@ -107,6 +107,42 @@ final class RealmHostTests: XCTestCase {
         XCTAssertTrue(stopped.connectedPlayers.isEmpty)
     }
 
+    func testManagedPlayerActionsAndDiscoveryRecovery() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let transport = TestLoopback()
+        let management = HostManagement(options: try HostOptions(["serve", "--data-dir", directory.path])) {
+            try RealmHostCLI.prepareSession($0, transport: transport)
+        }
+        let request = try JSONDecoder().decode(StartCampaign.self, from: Data(#"{"provider":"deterministic"}"#.utf8))
+        let started = try await management.start(request)
+        let session = try XCTUnwrap(started.session?.id)
+        let player = UUID()
+
+        transport.connect("peer")
+        let join = CoopTransportMessage.joinRequest(displayName: "Scout", playerID: player, protocolVersion: 1)
+        try transport.input(join, from: "peer")
+        try await eventually { (try? await management.players(session).pending.first?.id) == player }
+        try await management.playerAction(.reject, player: player, session: session)
+        let rejected = try await management.players(session)
+        XCTAssertTrue(rejected.pending.isEmpty)
+        XCTAssertTrue(rejected.admitted.isEmpty)
+
+        try transport.input(join, from: "peer")
+        try await eventually { (try? await management.players(session).pending.first?.id) == player }
+        try await management.playerAction(.approve, player: player, session: session)
+        let approved = try await management.players(session)
+        XCTAssertEqual(approved.admitted.first?.id, player)
+        XCTAssertEqual(approved.admitted.first?.connected, true)
+        try await management.playerAction(.kick, player: player, session: session)
+        let kicked = try await management.players(session)
+        XCTAssertEqual(kicked.admitted.first?.connected, false)
+
+        transport.fail("Discovery went away")
+        try await eventually { await management.status().state == .idle }
+        try await management.shutdown()
+    }
+
     func testAutoApprovalAndUnsupportedVersion() async throws {
         let transport = TestLoopback()
         let runtime = HostGameRuntime(state: CoopStarterCampaign.make(dedicated: true))
@@ -320,6 +356,7 @@ private final class TestLoopback: CoopGameTransport {
     }
 
     func connect(_ peer: CoopPeerID) { stream.yield(.connected(peerID: peer)) }
+    func fail(_ reason: String) { stream.yield(.failed(reason)) }
     func drop(_ peer: CoopPeerID) { stream.yield(.disconnected(peerID: peer)) }
     func startHosting() async throws {}
     func startBrowsing() async throws {}

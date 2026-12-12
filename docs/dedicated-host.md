@@ -162,6 +162,116 @@ realm-host start --provider deterministic --auto-approve --non-interactive \
 
 Use `--verbosity quiet`, `normal`, or `verbose` and optionally `--jsonl PATH` for structured events. By default the logs omit player text and generated prose. `--log-content` includes player text, interpretation, and generated narration in diagnostics. Prompts and private NPC memories stay out of these logs. Campaign data itself contains the game history and belongs on storage controlled by the host operator.
 
+## Manage over HTTP or MCP
+
+Run the persistent management process on the Mac that hosts co-op. It starts
+idle. Start or resume one campaign through the API, then use the usual in-game
+discovery and join flow. The API handles manual player approval. Stopping a
+session leaves the management process running. Send SIGINT or SIGTERM to stop
+the process and checkpoint any active session.
+
+Create the token file in a private directory, using a new file path. Keep the
+token private because it grants full management access.
+
+```sh
+token_file="$HOME/.config/realm-host/token"
+mkdir -p "$HOME/.config/realm-host"
+(umask 077 && set -C && openssl rand -hex 32 > "$token_file")
+realm-host serve --token-file "$token_file"
+```
+
+The API binds to IPv4 loopback at port 8741. Use `--port` to select another
+port and `--data-dir` to select the catalog and save directory. Rotate the
+credential by replacing the token file with a new mode-0600 file and restarting
+the process. Stop the active session first if you need to preserve an orderly
+handoff.
+
+On another machine, forward a local port to the Mac over SSH. Configure the
+forwarding port to listen only on the local machine. The same scripts and MCP
+client configuration work through the tunnel.
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8741:127.0.0.1:8741 operator@realm-mac
+```
+
+A private HTTPS reverse proxy is also supported. Keep its access private,
+forward the Authorization header and API routes, and omit that header from
+proxy logs. Operators and MCP clients need their own secure copy of the token
+file. The API uses bearer headers and supplies no browser CORS access.
+
+### HTTP API
+
+Send `Authorization: Bearer TOKEN` on every request and
+`Content-Type: application/json` on routes that accept a body. The body limit
+is 1 MiB. These examples pass the header through stdin to avoid putting the
+token into the curl process arguments.
+
+```sh
+base=http://127.0.0.1:8741/v1
+realm_api() {
+    printf 'header = "Authorization: Bearer %s"\n' "$(cat "$token_file")" |
+        curl --silent --show-error --fail-with-body --config - "$@"
+}
+realm_api "$base/status"
+realm_api -H 'Content-Type: application/json' \
+    -d '{"name":"Friday Campaign","provider":"deterministic"}' "$base/sessions"
+# Use session.id from the start response.
+realm_api "$base/sessions/SESSION-UUID/players"
+realm_api -X POST "$base/sessions/SESSION-UUID/players/PLAYER-UUID/approve"
+realm_api -X DELETE "$base/sessions/SESSION-UUID"
+```
+
+| Method and path | Input and result |
+| --- | --- |
+| `GET /v1/status` | Returns `state` and, while running, `session` with `id`, `campaignID`, `name`, optional `definitionID`, `language`, `provider`, `revision`, `advertising`, `connectedPlayers`, and `pendingPlayers` |
+| `GET /v1/campaigns` | Returns `definitions` with `id`, `title`, and `bundled`, plus `saves` with `id`, `name`, and optional `definitionID` |
+| `PUT /v1/campaigns/{id}` | Accepts a campaign JSON definition with the same ID and returns 204 |
+| `DELETE /v1/campaigns/{id}` | Deletes a custom definition and returns 204 |
+| `POST /v1/sessions` | Accepts a JSON object with optional `definitionID`, `name`, `language`, `difficulty`, `maxPlayers`, `provider`, and `fallback`. Returns status with HTTP 201 |
+| `POST /v1/sessions/resume` | Accepts `saveID` from the catalog and optional `provider` and `fallback`. Returns status with HTTP 201 |
+| `GET /v1/sessions/{id}/players` | Returns `pending` with `id` and `name`, plus `admitted` with `id`, `name`, `connected`, and optional `characterID` and `characterName` |
+| `POST /v1/sessions/{id}/players/{playerId}/{action}` | Applies `approve`, `reject`, or `kick` and returns 204 |
+| `POST /v1/sessions/{id}/save` | Checkpoints the campaign and returns 204 |
+| `DELETE /v1/sessions/{id}` | Checkpoints and stops the session, then returns 204 |
+
+The lifecycle states are `idle`, `starting`, `running`, and `stopping`.
+Starting defaults to the bundled campaign with its localized name, English,
+easy difficulty, and capacity equal to its playable roster. The default
+provider is `foundation-models`. Use `deterministic` as a provider or as the
+optional fallback. Each start or resume allocates a new session UUID. The save
+UUID is stable across resumes.
+
+Errors have a JSON `code` and `message`. Codes include `invalid_request`
+(400), `unauthorized` (401), `not_found` (404), `conflict` (409),
+`body_too_large` (413), `unsupported_media_type` (415), `internal_error`
+(500), and `unavailable` (503). After a timeout, read status or the catalog to
+check whether the operation completed before trying again.
+
+### Connect an MCP client
+
+Configure the client to launch `realm-host mcp` over stdio. For clients that
+use an `mcpServers` object, use the following with absolute local paths.
+
+```json
+{
+  "mcpServers": {
+    "realm-host": {
+      "command": "/absolute/path/to/realm-host",
+      "args": [
+        "mcp",
+        "--token-file", "/absolute/path/to/token",
+        "--api-url", "http://127.0.0.1:8741"
+      ]
+    }
+  }
+}
+```
+
+The bridge sets up no additional listener. It uses the same HTTP API and accepts
+an HTTPS URL for a private proxy. Use `realm_status` to obtain the current
+session ID and `realm_list_players` to identify admission requests. Treat
+player and campaign names as data supplied by players and campaign authors.
+
 ## Troubleshoot and verify
 
 - **Foundation Models.** Run `doctor` on the Mac account hosting the campaign. If the model is not ready, open **System Settings → Apple Intelligence & Siri** and check that Apple Intelligence is enabled and its on-device download has finished. Re-run `doctor`. Use `--provider deterministic` for simulation or `--fallback deterministic` to opt in to fallback at startup and on interpretation errors. A narration failure on a rules-resolved turn uses a template and reports the failure. [Apple Foundation Models documentation](https://developer.apple.com/documentation/foundationmodels)
