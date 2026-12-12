@@ -24,6 +24,38 @@ final class GameCoreTests: XCTestCase {
         XCTAssertEqual(AppLanguage.english.locale.identifier, "en")
     }
 
+    func testBundledCoopCampaignPreservesLocalizedContentAndHostOwnership() throws {
+        let narrationKey = "Rain ticks against the shutters while a bell sounds beneath the floorboards. The night is waiting for the party to decide what happens next."
+        let sceneNames = ["inn": "The Lantern & Lark", "cellar": "The Cellar",
+                          "passage": "The Sealed Passage", "shrine": "The Underground Shrine"]
+        let exits = ["inn": ["cellar"], "cellar": ["inn", "passage"],
+                     "passage": ["cellar", "shrine"], "shrine": ["passage"]]
+        let actorNames = ["Wayfarer", "Lantern Scout", "Bell Wraith", "Innkeeper"]
+        let questKey = "Discover why the bell beneath the inn has started ringing."
+        let host = CoopStarterCampaign.hostPlayerID
+        let wayfarer = CoopStarterCampaign.hostCharacterID
+        let scout = CoopStarterCampaign.companionCharacterID
+
+        for language in AppLanguage.allCases {
+            func localized(_ key: String) -> String { AppLocalization.string(key, language: language) }
+            let campaign = CoopStarterCampaign.make(language: language)
+            XCTAssertEqual(campaign.language, language)
+            XCTAssertEqual(CoopStarterCampaign.localizedTitle(in: language), localized("The Bell Beneath the Inn"))
+            XCTAssertEqual(CoopStarterCampaign.openingEvent(language: language).payload, .narration(text: localized(narrationKey)))
+            XCTAssertEqual(campaign.world.currentSceneID, "inn")
+            XCTAssertEqual(campaign.world.scenes.mapValues(\.name), sceneNames.mapValues(localized))
+            XCTAssertEqual(campaign.world.scenes.mapValues(\.exits), exits)
+            XCTAssertEqual(Set(campaign.world.actors.values.map(\.name)), Set(actorNames.map(localized)))
+            XCTAssertEqual(campaign.quests, ["bell": localized(questKey)])
+            XCTAssertEqual(campaign.party.playerByCharacter, [wayfarer: host])
+            XCTAssertEqual(campaign.party.players[host]?.displayName, localized("Host"))
+            XCTAssertEqual(campaign.party.characters[wayfarer]?.ownerID, host)
+            XCTAssertEqual(campaign.party.characters[wayfarer]?.inventory, ["rope", "healing_potion"])
+            XCTAssertEqual(campaign.party.characters[scout]?.finesse, 14)
+            XCTAssertNil(campaign.party.characters[scout]?.ownerID)
+        }
+    }
+
     func testStarterCampaignUsesCustomCharacterProfile() {
         let profile = CharacterCreationProfile(name: "Juniper", type: .shadow, abilities: ["Quiet Step", "Keen Eye"])
         let campaign = StarterCampaign.make(profile: profile)

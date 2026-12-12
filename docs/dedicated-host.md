@@ -1,6 +1,6 @@
 # Dedicated macOS host
 
-`realm-host` hosts one local co-op campaign. The Mac administers the session and runs the rules and Dungeon Master. The two playable characters are available to joining iPhone and iPad clients.
+`realm-host` hosts one local co-op campaign. The Mac administers the session and runs the rules and Dungeon Master. Joining iPhone and iPad clients choose from the hosted campaign’s playable characters.
 
 ## Install and check your Mac
 
@@ -25,7 +25,7 @@ tar -xzf "$package.tar.gz"
 ```
 
 Run the executable from the extracted directory, or install it on your personal
-PATH with its localization files beside it:
+PATH with its resource directory beside it.
 
 ```sh
 mkdir -p "$HOME/.local/bin"
@@ -80,7 +80,53 @@ realm-host start --campaign bell-beneath-the-inn \
 3. Enter `players` on the Mac to see the pending request. Match it to the player in person or over a trusted channel and run `approve <player-id>`.
 4. On the client, choose either unclaimed character and submit an action such as “I inspect the floorboards to find where the bell is ringing.” An authoritative dice result and narration appear in the client’s story. A second client follows the same steps and claims the remaining character.
 
-The host chooses the campaign language with `--language en|es|pt|fr|de|it` (default `en`). The choice applies to authored story text, deterministic narration, and the requested language for model narration. All players receive the same story while their interface uses their own language. The saved campaign keeps its language on resume. Existing saves and journal entries keep their original authored and recorded text. Start a new campaign to use the localized starter text throughout. Difficulty is `easy` or `difficult`. The capacity is one or two players, with a default of two.
+The host chooses the campaign language with `--language en|es|pt|fr|de|it` (default `en`). The choice translates the bundled adventure and sets the language for deterministic and model narration. Custom adventure text appears as written. All players receive the same story while their interface uses their own language. The saved campaign keeps its language on resume. Existing saves and journal entries keep their original authored and recorded text. Start a new campaign to use the localized starter text throughout. Difficulty is `easy` or `difficult`. Capacity defaults to the number of playable characters in the definition. Use `--max-players` to set a lower limit.
+
+## Install a custom campaign
+
+The [Signal at Low Tide example](examples/signal-at-low-tide.json) is ready to
+import. Run these commands from a repository checkout, or point `--file` at
+your own JSON file.
+
+```sh
+realm-host campaigns upsert --file docs/examples/signal-at-low-tide.json
+realm-host campaigns list
+realm-host start --campaign signal-at-low-tide --provider deterministic
+realm-host campaigns delete --campaign signal-at-low-tide
+```
+
+Run the delete command after the host stops. Use the same `--data-dir PATH`
+for management and hosting when you override the default data directory.
+
+Upsert installs or replaces `<data-dir>/campaigns/<id>.json`. Use the CLI to
+apply changes so Realm Host can validate the file and enforce live-session
+protection. The bundled `bell-beneath-the-inn` definition is protected.
+Realm Host rejects changes to a custom definition while any live host in that
+data directory uses its ID. After the last session stops, changes apply to
+future starts. Existing saves resume with their own story and state, even
+after the definition is deleted. Resuming a saved session protects its
+definition ID again until the host stops.
+
+### Campaign JSON format
+
+| Field | Format |
+| --- | --- |
+| `schemaVersion` | Integer `1` |
+| `id` | Unique slug up to 64 characters, using lowercase ASCII letters, digits, and hyphens. Start and end with a letter or digit. |
+| `title`, `openingNarration` | Nonblank display title and opening story text |
+| `startingSceneID` | ID of a scene in the definition |
+| `scenes` | Array of objects with a unique string `id`, `name`, and `description`. Optional `exits` lists scene IDs and optional `landmarks` lists text. |
+| `characters` | Nonempty array of playable character objects |
+| `actors` | Optional array of NPC and hostile actor objects |
+| `quests` | Optional object mapping nonblank quest IDs to nonblank text |
+
+Both character and actor objects require a UUID `id`, a nonblank `name`, a
+`sceneID`, a `zone` (`engaged`, `nearby`, `distant`, or `outOfScene`),
+`hitPoints`, `maxHitPoints`, and `defense`. IDs must be unique across both
+arrays. Characters also require `might`, `finesse`, `insight`, and `presence`,
+and may include an `inventory` array of item IDs. NPCs and hostiles require a
+`kind` of `npc` or `hostile`. Stats are integers from 1 to 999. Starting hit
+points can be lower than or equal to maximum hit points.
 
 ## Administer and resume
 

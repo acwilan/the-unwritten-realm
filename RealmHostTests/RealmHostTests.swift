@@ -3,6 +3,41 @@ import XCTest
 
 @MainActor
 final class RealmHostTests: XCTestCase {
+    func testCustomCampaignAdmissionAndTurnUseAuthoredContent() async throws {
+        let example = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "signal-at-low-tide", withExtension: "json"))
+        let definition = try CoopCampaignDefinition.read(example)
+        let campaign = definition.make(difficulty: .easy, language: .english)
+        let character = try XCTUnwrap(campaign.party.characters.values.first)
+        let opening = definition.openingEvent(in: .english)
+        let runtime = HostGameRuntime(state: campaign, initialEvents: [opening])
+        let transport = TestLoopback()
+        let service = CoopHostService(runtime: runtime, transport: transport, capacity: 1, autoApprove: true)
+        try await service.startDiscovery()
+        let player = UUID()
+        transport.connect("scout")
+        try transport.input(.joinRequest(displayName: "Scout", playerID: player, protocolVersion: 1), from: "scout")
+        try await eventually { await runtime.snapshot().party.players[player]?.approved == true }
+        try transport.input(.characterClaim(playerID: player, characterID: character.id, commandID: UUID()), from: "scout")
+        try await eventually { await runtime.snapshot().party.playerByCharacter[character.id] == player }
+
+        let revision = await runtime.snapshot().revision
+        let action = CoopPlayerIntentSubmission(campaignID: campaign.campaignID, playerID: player,
+                                                baseRevision: revision, text: "look around")
+        try transport.input(.intent(action), from: "scout")
+        try await eventually {
+            await transport.outputs("scout").contains { if case .hostResponse(let value) = $0 { return value.accepted }; return false }
+        }
+        let messages = await transport.outputs("scout")
+        let response = try XCTUnwrap(messages.compactMap { message in
+            if case .hostResponse(let value) = message, value.accepted { return value }
+            return nil
+        }.last)
+        XCTAssertEqual(response.projection.party.characters[character.id]?.name, "Harbor Scout")
+        XCTAssertEqual(response.projection.world.scenes["causeway"]?.description, "A narrow path of slick stones leads toward the tower.")
+        XCTAssertTrue(response.projection.visibleEvents.contains(opening))
+        try await service.stop()
+    }
+
     func testManualAdmissionAndTwoClientsUseWireProtocol() async throws {
         let campaign = CoopStarterCampaign.make(dedicated: true)
         XCTAssertTrue(campaign.party.players.isEmpty)

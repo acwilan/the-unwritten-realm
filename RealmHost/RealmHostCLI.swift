@@ -18,14 +18,16 @@ enum HostProvider: String {
 
 private struct HostOptions {
     let command: String
+    let campaignAction: String?
     var values: [String: String] = [:]
     var flags: Set<String> = []
 
     init(_ arguments: [String]) throws {
         var input = arguments[...]
         command = input.popFirst() ?? "--help"
-        if command == "campaigns", input.popFirst() != "list" {
-            throw CoopRuntimeError("Expected campaigns list.")
+        campaignAction = command == "campaigns" ? input.popFirst() : nil
+        if command == "campaigns", !["list", "upsert", "delete"].contains(campaignAction ?? "") {
+            throw CoopRuntimeError("Expected campaigns list, upsert, or delete.")
         }
         let common = Set(["--data-dir"])
         let hosting = Set(["--provider", "--fallback", "--verbosity", "--jsonl"])
@@ -35,7 +37,13 @@ private struct HostOptions {
         case "start":
             allowed = common.union(hosting).union(["--campaign", "--name", "--language", "--difficulty", "--max-players"])
         case "resume": allowed = common.union(hosting).union(["--save"])
-        case "doctor", "campaigns": allowed = common
+        case "campaigns":
+            switch campaignAction {
+            case "upsert": allowed = common.union(["--file"])
+            case "delete": allowed = common.union(["--campaign"])
+            default: allowed = common
+            }
+        case "doctor": allowed = common
         case "help", "--help", "-h": allowed = []
         default: throw CoopRuntimeError("Unknown command \(command). See realm-host --help.")
         }
@@ -77,6 +85,7 @@ private struct HostOptions {
 private struct HostSaveSettings: Codable {
     let name: String
     let maxPlayers: Int
+    let definitionID: String?
 }
 
 private final class SaveLock {
@@ -153,7 +162,7 @@ struct RealmHostCLI {
             let options = try HostOptions(Array(CommandLine.arguments.dropFirst()))
             switch options.command {
             case "doctor": try await doctor(options)
-            case "campaigns": try list(options.directory)
+            case "campaigns": try manageCampaigns(options)
             case "start", "resume": try await host(options)
             default: print(usage)
             }
@@ -191,11 +200,38 @@ struct RealmHostCLI {
         } catch {
             print("Persistence: unavailable at \(options.directory.path). \(error.localizedDescription)")
         }
-        print("Campaign definitions\n  \(CoopStarterCampaign.definitionID)  \(CoopStarterCampaign.title)")
+        try printDefinitions(HostCampaignCatalog(directory: options.directory))
     }
 
-    private static func list(_ directory: URL) throws {
-        print("Campaign definitions\n  \(CoopStarterCampaign.definitionID)  \(CoopStarterCampaign.title)")
+    private static func printDefinitions(_ catalog: HostCampaignCatalog) throws {
+        print("Campaign definitions")
+        for definition in try catalog.list(onError: { writeError("realm-host: \($0)") }) {
+            print("  \(definition.id)  \(definition.title)")
+        }
+    }
+
+    private static func manageCampaigns(_ options: HostOptions) throws {
+        let catalog = HostCampaignCatalog(directory: options.directory)
+        switch options.campaignAction {
+        case "upsert":
+            guard let path = options.values["--file"] else {
+                throw CoopRuntimeError("Specify a campaign JSON file with --file.")
+            }
+            let id = try catalog.upsert(from: URL(fileURLWithPath: (path as NSString).expandingTildeInPath))
+            print("Installed campaign \(id).")
+        case "delete":
+            guard let id = options.values["--campaign"] else {
+                throw CoopRuntimeError("Specify a definition ID with --campaign.")
+            }
+            try catalog.delete(id)
+            print("Deleted campaign \(id).")
+        default:
+            try list(options.directory, catalog: catalog)
+        }
+    }
+
+    private static func list(_ directory: URL, catalog: HostCampaignCatalog) throws {
+        try printDefinitions(catalog)
         print("Saved campaigns")
         guard FileManager.default.fileExists(atPath: directory.path) else { return }
         let saves = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
@@ -215,6 +251,8 @@ struct RealmHostCLI {
         let settings: HostSaveSettings
         let history: [CommittedCoopEvent]
         let saveLock: SaveLock
+        let definitionLock: HostCampaignDefinitionLock?
+        let catalog = HostCampaignCatalog(directory: options.directory)
         if options.command == "resume" {
             guard let save = options.values["--save"].flatMap(UUID.init(uuidString:)) else {
                 throw CoopRuntimeError("Specify a saved campaign UUID with --save.")
@@ -223,31 +261,41 @@ struct RealmHostCLI {
             store = JSONCoopCampaignJournalStore(directory: directory)
             guard FileManager.default.fileExists(atPath: store.snapshotURL.path) else { throw CoopRuntimeError("Save \(save) was not found in \(options.directory.path).") }
             saveLock = try SaveLock(directory: directory)
+            let settingsURL = directory.appending(path: "host.json")
+            let savedSettings: HostSaveSettings?
+            if FileManager.default.fileExists(atPath: settingsURL.path) {
+                savedSettings = try JSONDecoder().decode(HostSaveSettings.self, from: Data(contentsOf: settingsURL))
+            } else {
+                savedSettings = nil
+            }
+            definitionLock = try catalog.lockForHosting(savedSettings?.definitionID ?? CoopStarterCampaign.definitionID)
             guard let loaded = try CoopHostCampaign.restore(from: store) else { throw CoopRuntimeError("The campaign save is missing.") }
             guard loaded.state.campaignID == save else { throw CoopRuntimeError("Save ID does not match its campaign.") }
             campaign = loaded.state
             history = loaded.events
-            let settingsURL = directory.appending(path: "host.json")
-            if FileManager.default.fileExists(atPath: settingsURL.path) {
-                settings = try JSONDecoder().decode(HostSaveSettings.self, from: Data(contentsOf: settingsURL))
-            } else {
-                settings = HostSaveSettings(name: CoopStarterCampaign.title, maxPlayers: campaign.party.characters.count)
-            }
+            settings = savedSettings ?? HostSaveSettings(
+                name: CoopStarterCampaign.title, maxPlayers: campaign.party.characters.count, definitionID: nil)
         } else {
-            guard (options.values["--campaign"] ?? CoopStarterCampaign.definitionID) == CoopStarterCampaign.definitionID,
-                  let difficulty = CampaignDifficulty(rawValue: options.values["--difficulty"] ?? "easy"),
-                  let language = AppLanguage(rawValue: options.values["--language"] ?? "en"),
-                  let capacity = Int(options.values["--max-players"] ?? String(CoopStarterCampaign.dedicatedCapacity)),
-                  (1...CoopStarterCampaign.dedicatedCapacity).contains(capacity) else {
-                throw CoopRuntimeError("Use campaign bell-beneath-the-inn, difficulty easy or difficult, language en/es/pt/fr/de/it, and 1–2 players.")
+            let id = options.values["--campaign"] ?? CoopStarterCampaign.definitionID
+            definitionLock = try catalog.lockForHosting(id)
+            let definition = try catalog.load(id)
+            let rosterSize = definition.characters.count
+            guard let difficulty = CampaignDifficulty(rawValue: options.values["--difficulty"] ?? "easy"),
+                  let language = AppLanguage(rawValue: options.values["--language"] ?? "en") else {
+                throw CoopRuntimeError("Use difficulty easy or difficult and language en/es/pt/fr/de/it.")
             }
-            let name = options.values["--name"] ?? CoopStarterCampaign.localizedTitle(in: language)
+            guard let capacity = Int(options.values["--max-players"] ?? String(rosterSize)),
+                  (1...rosterSize).contains(capacity) else {
+                throw CoopRuntimeError("Use --max-players between 1 and \(rosterSize) for campaign '\(id)'.")
+            }
+            let name = options.values["--name"] ?? definition.title(in: language)
             guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   name.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else {
                 throw CoopRuntimeError("Enter a nonempty campaign name without control characters.")
             }
-            settings = HostSaveSettings(name: name, maxPlayers: capacity)
-            let created = try CoopHostCampaign.create(difficulty: difficulty, language: language, dedicated: true)
+            settings = HostSaveSettings(name: name, maxPlayers: capacity, definitionID: id)
+            let created = CoopHostCampaign(state: definition.make(difficulty: difficulty, language: language),
+                                           events: [definition.openingEvent(in: language)])
             campaign = created.state
             let directory = options.directory.appending(path: campaign.campaignID.uuidString, directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: options.directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -258,7 +306,7 @@ struct RealmHostCLI {
             try JSONEncoder().encode(settings).write(to: directory.appending(path: "host.json"), options: .withoutOverwriting)
             try created.initialize(store: store)
         }
-        defer { withExtendedLifetime(saveLock) {} }
+        defer { withExtendedLifetime((saveLock, definitionLock)) {} }
 
         let session = UUID()
         let interpreter: any CoopIntentInterpreting
@@ -380,9 +428,11 @@ struct RealmHostCLI {
     realm-host --help
     realm-host doctor [--data-dir PATH]
     realm-host campaigns list [--data-dir PATH]
-    realm-host start [--campaign bell-beneath-the-inn] [--name NAME]
+    realm-host campaigns upsert --file PATH [--data-dir PATH]
+    realm-host campaigns delete --campaign ID [--data-dir PATH]
+    realm-host start [--campaign ID] [--name NAME]
                      [--language en|es|pt|fr|de|it] [--difficulty easy|difficult]
-                     [--max-players 1|2] [HOST OPTIONS]
+                     [--max-players COUNT] [HOST OPTIONS]
     realm-host resume --save CAMPAIGN-UUID [HOST OPTIONS]
 
     Host options:

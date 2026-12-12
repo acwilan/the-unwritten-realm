@@ -23,6 +23,7 @@ xcodebuild -project "$root/TheUnwrittenRealm.xcodeproj" \
 mkdir -p "$stage"
 install -m 755 "$products/realm-host" "$stage/realm-host"
 cp -R "$products/realm-host-localization" "$stage/"
+test -s "$stage/realm-host-localization/bell-beneath-the-inn.json"
 for language in en es pt fr de it; do
     test -s "$stage/realm-host-localization/$language.lproj/Localizable.strings"
 done
@@ -32,6 +33,7 @@ done
 codesign --force --sign - "$stage/realm-host"
 codesign --verify --all-architectures "$stage/realm-host"
 "$stage/realm-host" --help >/dev/null
+"$stage/realm-host" campaigns list --data-dir "$work/empty-data" | grep -q "bell-beneath-the-inn"
 
 COPYFILE_DISABLE=1 tar -czf "$output/$package.tar.gz" -C "$work" "$package"
 (

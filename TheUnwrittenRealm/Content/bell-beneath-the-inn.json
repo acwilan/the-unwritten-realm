@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "id": "bell-beneath-the-inn",
+  "title": "The Bell Beneath the Inn",
+  "openingNarration": "Rain ticks against the shutters while a bell sounds beneath the floorboards. The night is waiting for the party to decide what happens next.",
+  "startingSceneID": "inn",
+  "scenes": [
+    {
+      "id": "inn",
+      "name": "The Lantern & Lark",
+      "description": "Rain ticks against the shutters while a bell sounds beneath the floorboards.",
+      "exits": ["cellar"],
+      "landmarks": ["the hearth", "the innkeeper's desk"]
+    },
+    {
+      "id": "cellar",
+      "name": "The Cellar",
+      "description": "Barrels crowd a damp cellar. A sealed passage waits behind the oldest rack.",
+      "exits": ["inn", "passage"],
+      "landmarks": ["the old rack", "a cracked bell"]
+    },
+    {
+      "id": "passage",
+      "name": "The Sealed Passage",
+      "description": "A narrow stone passage descends toward a shrine lit by blue fire.",
+      "exits": ["cellar", "shrine"],
+      "landmarks": ["crescent carvings"]
+    },
+    {
+      "id": "shrine",
+      "name": "The Underground Shrine",
+      "description": "A bell-shaped idol hangs over a circular chamber. Something moves beyond it.",
+      "exits": ["passage"],
+      "landmarks": ["the bell idol"]
+    }
+  ],
+  "characters": [
+    {
+      "id": "00000000-0000-0000-0000-000000000101",
+      "name": "Wayfarer",
+      "sceneID": "inn",
+      "zone": "nearby",
+      "hitPoints": 12,
+      "maxHitPoints": 12,
+      "defense": 11,
+      "might": 12,
+      "finesse": 11,
+      "insight": 12,
+      "presence": 10,
+      "inventory": ["rope", "healing_potion"]
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000102",
+      "name": "Lantern Scout",
+      "sceneID": "inn",
+      "zone": "nearby",
+      "hitPoints": 9,
+      "maxHitPoints": 9,
+      "defense": 12,
+      "might": 10,
+      "finesse": 14,
+      "insight": 13,
+      "presence": 11
+    }
+  ],
+  "actors": [
+    {
+      "id": "00000000-0000-0000-0000-000000000201",
+      "name": "Bell Wraith",
+      "kind": "hostile",
+      "sceneID": "shrine",
+      "zone": "engaged",
+      "hitPoints": 8,
+      "maxHitPoints": 8,
+      "defense": 12
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000202",
+      "name": "Innkeeper",
+      "kind": "npc",
+      "sceneID": "inn",
+      "zone": "nearby",
+      "hitPoints": 10,
+      "maxHitPoints": 10,
+      "defense": 10
+    }
+  ],
+  "quests": {
+    "bell": "Discover why the bell beneath the inn has started ringing."
+  }
+}
