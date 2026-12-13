@@ -3,6 +3,14 @@ name: Publish iOS to TestFlight
 on:
   workflow_dispatch:
     inputs:
+      app:
+        description: "App to publish"
+        required: true
+        default: "The Unwritten Realm"
+        type: choice
+        options:
+          - "The Unwritten Realm"
+          - "Realm Host"
       build_number:
         description: "Optional CFBundleVersion (defaults to the workflow run number)"
         required: false
@@ -21,10 +29,7 @@ concurrency:
 env:
   DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
   PROJECT: TheUnwrittenRealm.xcodeproj
-  SCHEME: TheUnwrittenRealm
-  BUNDLE_ID: com.acwilan.TheUnwrittenRealm
   TEAM_ID: LT3ZSC5BDA
-  PROVISIONING_PROFILE_NAME: AppStore com.acwilan.TheUnwrittenRealm
 
 jobs:
   publish:
@@ -35,6 +40,33 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v5
+
+      - name: Select app and signing settings
+        shell: bash
+        env:
+          SELECTED_APP: ${{ inputs.app }}
+        run: |
+          case "$GITHUB_EVENT_NAME:$SELECTED_APP" in
+            "workflow_dispatch:Realm Host")
+              scheme=RealmHostApp
+              export_options=ExportOptions-RealmHost.plist
+              ;;
+            push:*|"workflow_dispatch:The Unwritten Realm"|workflow_dispatch:)
+              scheme=TheUnwrittenRealm
+              export_options=ExportOptions.plist
+              ;;
+            *)
+              echo "Unsupported TestFlight app selection." >&2
+              exit 1
+              ;;
+          esac
+          bundle_id="com.acwilan.$scheme"
+          {
+            echo "SCHEME=$scheme"
+            echo "BUNDLE_ID=$bundle_id"
+            echo "PROVISIONING_PROFILE_NAME=AppStore $bundle_id"
+            echo "EXPORT_OPTIONS_PLIST=$export_options"
+          } >> "$GITHUB_ENV"
 
       - name: Import distribution certificate
         uses: Apple-Actions/import-codesign-certs@v7
@@ -61,9 +93,9 @@ jobs:
           sdk: iphoneos
           destination: generic/platform=iOS
           action: archive
-          archive-path: ${{ runner.temp }}/TheUnwrittenRealm.xcarchive
-          export-options-plist: ExportOptions.plist
-          export-path: ${{ runner.temp }}/TheUnwrittenRealm.ipa
+          archive-path: ${{ runner.temp }}/${{ env.SCHEME }}.xcarchive
+          export-options-plist: ${{ env.EXPORT_OPTIONS_PLIST }}
+          export-path: ${{ runner.temp }}/${{ env.SCHEME }}.ipa
           build-number: ${{ inputs.build_number || github.run_number }}
           build-settings: |
             CODE_SIGN_STYLE=Manual

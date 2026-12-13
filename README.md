@@ -109,11 +109,16 @@ For build instructions, tests, project structure, and development conventions, s
 
 ## Publish to TestFlight
 
-The **Publish iOS to TestFlight** GitHub Actions workflow archives the app for a physical iOS device and uploads the IPA to App Store Connect. It never runs tests or starts a simulator. Run it manually from the Actions tab, or push a tag matching `v*`.
+The **Publish iOS to TestFlight** GitHub Actions workflow archives the selected app for physical iOS devices and uploads the IPA to App Store Connect. From the Actions tab, run the workflow manually and select **The Unwritten Realm** or **Realm Host**. Tags matching `v*` publish The Unwritten Realm.
 
 Configure these GitHub Actions values before running it:
 
 - Variables: `APPSTORE_ISSUER_ID` and `APPSTORE_API_KEY_ID`.
 - Secrets: `APPSTORE_API_PRIVATE_KEY`, `APPSTORE_CERTIFICATES_FILE_BASE64`, and `APPSTORE_CERTIFICATES_PASSWORD`.
 
-The certificate secret must contain an Apple Distribution `.p12` encoded with base64. The App Store Connect API key should have permission to upload builds, and the provisioning profile must be an App Store profile for `com.acwilan.TheUnwrittenRealm` named `AppStore com.acwilan.TheUnwrittenRealm`.
+The certificate secret must contain a base64-encoded Apple Distribution `.p12`. The App Store Connect API key needs access to upload builds for the selected app. Each app needs its own App Store Connect record and an App Store provisioning profile on the shared Apple Developer team.
+
+| App | Bundle ID | Provisioning profile |
+| --- | --- | --- |
+| The Unwritten Realm | `com.acwilan.TheUnwrittenRealm` | `AppStore com.acwilan.TheUnwrittenRealm` |
+| Realm Host | `com.acwilan.RealmHostApp` | `AppStore com.acwilan.RealmHostApp` |

@@ -199,6 +199,21 @@ forward the Authorization header and API routes, and omit that header from
 proxy logs. Operators and MCP clients need their own secure copy of the token
 file. The API uses bearer headers and supplies no browser CORS access.
 
+### Connect the Realm Host app
+
+Build and run the shared `RealmHostApp` scheme on an iPhone or iPad running
+iOS or iPadOS 26 or later. Start `realm-host serve` on the Mac, then expose it
+through the private HTTPS reverse proxy described above. The device must
+be able to reach the proxy and trust its TLS certificate. Forward the
+`/v1` routes and preserve the Authorization header.
+
+In the app, open **Connection**, enter the proxy base URL without the
+`/v1` suffix, paste the token from the host’s token file, and tap **Connect**.
+Use **Session** to start, resume, checkpoint, or stop a campaign, **Players**
+to manage admissions, and **Campaigns** to see saves and import or delete
+custom definitions. After rotating the token, reconnect with the new one.
+**Forget Host** removes the saved connection from the device.
+
 ### HTTP API
 
 Send `Authorization: Bearer TOKEN` on every request and
