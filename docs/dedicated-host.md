@@ -199,6 +199,36 @@ forward the Authorization header and API routes, and omit that header from
 proxy logs. Operators and MCP clients need their own secure copy of the token
 file. The API uses bearer headers and supplies no browser CORS access.
 
+### Use Tailscale Serve for private HTTPS
+
+Connect the host Mac and the iPhone or iPad to the same tailnet. With
+`realm-host serve` running on the Mac, open a second terminal and run:
+
+```sh
+tailscale serve --bg http://127.0.0.1:8741
+tailscale serve status
+```
+
+Follow the prompt to enable HTTPS certificates if it appears. If you started
+`realm-host serve` with a custom port, use that port in the loopback URL.
+Tailscale Serve limits access to your tailnet. Use the HTTPS URL that Serve
+prints as the app's base URL, without `/v1`, and use the same bearer token
+from the host's token file.
+[Tailscale Serve documentation](https://tailscale.com/docs/reference/tailscale-cli/serve)
+
+If Tailscale reports that a foreground listener already exists on port 443,
+run `tailscale serve status` to see what it serves. If it already forwards
+to the Realm Host API, use its displayed URL. To make that proxy persistent,
+press Ctrl+C in the terminal running the foreground Tailscale Serve session
+and rerun the command above. If port 443 serves another application, leave
+that session running and use a separate HTTPS port:
+
+```sh
+tailscale serve --bg --https=8443 http://127.0.0.1:8741
+```
+
+Include `:8443` in the app's base URL when using the alternate port.
+
 ### Connect the Realm Host app
 
 Build and run the shared `RealmHostApp` scheme on an iPhone or iPad running
