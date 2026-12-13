@@ -1,9 +1,9 @@
 class RealmHost < Formula
   desc "Dedicated macOS campaign host for The Unwritten Realm"
   homepage "https://github.com/acwilan/the-unwritten-realm"
-  url "https://github.com/acwilan/the-unwritten-realm/releases/download/realm-host-v0.1.0/realm-host-0.1.0-macos-universal.tar.gz"
-  version "0.1.0"
-  sha256 "b0809ed3b946435463eac7956d11ddb566c4340a40f80cd26ca8c087a9da2c38"
+  url "https://github.com/acwilan/the-unwritten-realm/releases/download/realm-host-v0.2.0/realm-host-0.2.0-macos-universal.tar.gz"
+  version "0.2.0"
+  sha256 "a91056ad673b893beffb770e89ee1ba2ab61b0835bbbbb80d8b3c0bcd2ee7f59"
 
   depends_on macos: :tahoe
 
