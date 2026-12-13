@@ -100,8 +100,11 @@ enum HostMCP {
                     return failure(error?.code ?? "http_error", error?.message ?? "Host returned HTTP \(http.statusCode).")
                 }
                 let result = try JSONDecoder().decode(Value.self, from: data)
-                guard case .object = result else { return failure("invalid_response", "Expected a JSON object from the host.") }
-                return .init(content: [.text(text: String(decoding: data, as: UTF8.self), annotations: nil, _meta: nil)], structuredContent: Optional(result))
+                guard case .object(let fields) = result else {
+                    return failure("invalid_response", "Expected a JSON object from the host.")
+                }
+                return .init(content: [.text(text: String(decoding: data, as: UTF8.self), annotations: nil, _meta: nil)],
+                             structuredContent: .object(fields))
             } catch let error as HostFailure {
                 return failure("invalid_arguments", error.localizedDescription)
             } catch {
