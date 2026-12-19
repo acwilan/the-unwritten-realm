@@ -17,7 +17,7 @@ def _build_run_parser(subparsers: argparse._SubParsersAction) -> None:
     parser.add_argument("--dm-provider", default="deterministic",
                         choices=["foundation-models", "deterministic"])
     parser.add_argument("--dm-fallback", default=None, choices=["deterministic"])
-    parser.add_argument("--player-provider", default="scripted", choices=["ollama", "scripted"])
+    parser.add_argument("--player-provider", default="scripted", choices=["ollama", "scripted", "laya"])
     parser.add_argument("--model", default=None, help="player agent model name (Ollama)")
     parser.add_argument("--critic-provider", default="rule-based", choices=["rule-based", "ollama"])
     parser.add_argument("--critic-model", default=None)

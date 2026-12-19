@@ -94,6 +94,14 @@ recorded transcript alone. It never touches the host or replays the campaign.
 - **`ollama`** — calls an Ollama `/api/chat` endpoint (default
   `http://127.0.0.1:11434`). Configure the endpoint with `--ollama-url` and the
   model with `--model` (players) or `--critic-model` (critic).
+- **`laya`** — uses the [Laya](https://huggingface.co/convaiinnovations/laya)
+  Python package directly (a System-1 decision model, not a text generator).
+  Laya picks the player's next action from candidate actions derived from the
+  projection and reports calibrated confidence / abstain / route signals, which
+  the harness maps to the decision's `confusion` field. Install it with
+  `pip install 'realm-playtest[laya]'` or `pip install laya`; `--model` selects
+  a checkpoint: `english` (default), `multilingual`, `typed-decisions`,
+  `vegaml`, or a full Hugging Face repo id.
 
 Player agents and the critic are configured independently. No provider is given
 access to the host administration interface, host credentials, or files.
@@ -164,6 +172,32 @@ absent. Set `REALM_PLAYTEST_TURNS` to adjust its turn count.
      --max-turns 20 \
      --output ./reports/
    ```
+
+## Manual Laya end-to-end
+
+1. Install Laya and warm its cache (the checkpoint downloads once):
+
+   ```sh
+   pip install 'realm-playtest[laya]'
+   python3 -c 'import laya; laya.Agent()'   # triggers the checkpoint download/build
+   ```
+
+2. Run a deterministic DM with Laya player agents (no text-generation model):
+
+   ```sh
+   realm-playtest run \
+     --campaign bell-beneath-the-inn \
+     --dm-provider deterministic \
+     --player-provider laya \
+     --players explorer,roleplayer \
+     --max-turns 20 \
+     --output ./reports/
+   ```
+
+Laya never generates free text, so the natural-language action submitted to the
+game is templated from the option Laya chooses. If Laya is missing or fails to
+load, the run degrades to the deterministic scripted decision and records
+`provider_failure` events in the transcript.
 
 4. Inspect `reports/<run-id>/report.md` and confirm that dice outcomes and
    narration completed for each committed turn without provider failures.

@@ -72,4 +72,8 @@ def build_provider(config: ProviderConfig) -> Provider:
         from .ollama import OllamaProvider
 
         return OllamaProvider(config)
+    if config.kind == "laya":
+        from .laya import LayaProvider
+
+        return LayaProvider(config)
     raise ValueError(f"Unknown provider kind: {config.kind!r}")
