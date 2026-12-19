@@ -294,10 +294,7 @@ public struct DeterministicCoopInterpreter: CoopIntentInterpreting {
             guard let target = context.actors.first(where: { $0.kind == .hostile }) else { return CoopActionProposal(command: .attempt(actorID: ownActor, attribute: .might, difficulty: 10, reason: "attack"), confidence: 0.6) }
             return CoopActionProposal(command: .attack(actorID: ownActor, targetID: target.id))
         }
-        if let destination = context.scene.exits.first(where: { id in
-            let name = context.sceneNames[id]?.lowercased()
-            return text.contains(id.replacingOccurrences(of: "_", with: " ")) || name.map(text.contains) == true
-        }) {
+        if let destination = context.namedExit(in: text) {
             return CoopActionProposal(command: .move(actorID: ownActor, destination: destination))
         }
         if let npc = context.actors.first(where: { $0.kind == .npc && text.contains($0.name.lowercased()) }),
@@ -336,9 +333,21 @@ public struct AIProviderCoopInterpreter: CoopIntentInterpreting {
             }
             return CoopActionProposal(command: .attempt(actorID: actorID, attribute: .presence, difficulty: 11, reason: "social check"))
         case .investigate, .explore:
+            // Movement is often phrased as "descend into the cellar and look
+            // around". If the player names a reachable destination, prefer the
+            // move so the party can actually change scenes instead of only
+            // rolling an investigation check in place.
+            if let destination = context.namedExit(in: submission.text) {
+                return CoopActionProposal(command: .move(actorID: actorID, destination: destination))
+            }
             return CoopActionProposal(command: .attempt(actorID: actorID, attribute: .insight, difficulty: 11, reason: "investigation"))
         default:
             break
+        }
+        // A named destination also rescues movement from the "unknown" and
+        // clarification paths, where the model could not resolve the intent.
+        if let destination = context.namedExit(in: submission.text) {
+            return CoopActionProposal(command: .move(actorID: actorID, destination: destination))
         }
         return CoopActionProposal(command: .attempt(actorID: actorID, attribute: .insight, difficulty: 11, reason: ""), needsClarification: true)
     }
@@ -425,6 +434,19 @@ private extension CoopVisibleContext {
             guard actor.kind == kind else { return false }
             return action.targetID.flatMap(UUID.init(uuidString:)) == actor.id ||
                 action.targetName?.caseInsensitiveCompare(actor.name) == .orderedSame
+        }
+    }
+
+    /// Returns the id of an exit the player names in `text`, if any. Movement
+    /// in co-op is gated on naming a destination the projection already lists
+    /// under "paths", so both interpreters share this match. It compares the
+    /// scene id and localized scene name against the player's own words.
+    func namedExit(in text: String) -> CoopSceneID? {
+        let lowered = text.lowercased()
+        return scene.exits.first { id in
+            let name = sceneNames[id]?.lowercased()
+            return lowered.contains(id.replacingOccurrences(of: "_", with: " ")) ||
+                name.map(lowered.contains) == true
         }
     }
 

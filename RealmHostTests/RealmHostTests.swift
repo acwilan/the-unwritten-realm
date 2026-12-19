@@ -298,6 +298,59 @@ final class RealmHostTests: XCTestCase {
         CoopPlayerIntentSubmission(campaignID: state.campaignID, playerID: CoopStarterCampaign.hostPlayerID, baseRevision: state.revision, text: "inspect the bell")
     }
 
+    func testAIInterpreterRescuesMovementFromInvestigation() async throws {
+        let interpreter = AIProviderCoopInterpreter(provider: FixedActionProvider(intent: .investigate))
+        let proposal = try await interpreter.interpret(
+            submission: CoopPlayerIntentSubmission(campaignID: UUID(), playerID: CoopStarterCampaign.hostPlayerID,
+                                                   baseRevision: 0, text: "I descend into the cellar and examine the walls"),
+            context: aiContext()
+        )
+        guard case .move(_, let destination) = proposal.command else {
+            return XCTFail("Expected move, got \(proposal.command)")
+        }
+        XCTAssertEqual(destination, "cellar")
+    }
+
+    func testAIInterpreterKeepsConversationWhenSocialIntentNamesAnotherScene() async throws {
+        let interpreter = AIProviderCoopInterpreter(provider: FixedActionProvider(intent: .persuade, targetName: "Innkeeper"))
+        let proposal = try await interpreter.interpret(
+            submission: CoopPlayerIntentSubmission(campaignID: UUID(), playerID: CoopStarterCampaign.hostPlayerID,
+                                                   baseRevision: 0, text: "I ask the innkeeper about the cellar"),
+            context: aiContext()
+        )
+        guard case .converse = proposal.command else {
+            return XCTFail("Expected converse, got \(proposal.command)")
+        }
+    }
+
+    func testAIInterpreterMovesWhenUnknownIntentNamesDestination() async throws {
+        let interpreter = AIProviderCoopInterpreter(provider: FixedActionProvider(intent: .unknown))
+        let proposal = try await interpreter.interpret(
+            submission: CoopPlayerIntentSubmission(campaignID: UUID(), playerID: CoopStarterCampaign.hostPlayerID,
+                                                   baseRevision: 0, text: "head toward the cellar"),
+            context: aiContext()
+        )
+        guard case .move(_, let destination) = proposal.command else {
+            return XCTFail("Expected move, got \(proposal.command)")
+        }
+        XCTAssertEqual(destination, "cellar")
+    }
+
+    private func aiContext() -> CoopVisibleContext {
+        let campaign = CoopStarterCampaign.make()
+        let scene = campaign.world.scenes["inn"]!
+        return CoopVisibleContext(
+            playerID: CoopStarterCampaign.hostPlayerID,
+            ownActorID: CoopStarterCampaign.hostCharacterID,
+            scene: scene,
+            actors: Array(campaign.world.actors.values),
+            publicFacts: [],
+            language: .english,
+            recentNarration: [],
+            sceneNames: campaign.world.scenes.mapValues { $0.name }
+        )
+    }
+
     private func temporaryDirectory() throws -> URL {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
@@ -336,6 +389,18 @@ private struct BrokenInterpreter: CoopIntentInterpreting {
     func interpret(submission: CoopPlayerIntentSubmission, context: CoopVisibleContext) async throws -> CoopActionProposal {
         throw AIProviderError.unavailable
     }
+}
+
+private struct FixedActionProvider: AIProvider {
+    let intent: ActionIntent
+    var targetName: String? = nil
+
+    func interpret(command: PlayerCommand, context: DMContext) async throws -> InterpretedAction {
+        InterpretedAction(intent: intent, targetName: targetName, approach: command.rawText, desiredOutcome: "")
+    }
+
+    func narrate(context: NarrationContext) async throws -> String { "" }
+    func extractMemories(context: NarrationContext) async throws -> [MemoryCandidate] { [] }
 }
 
 private struct MemoryNarrator: CoopOutcomeNarrating {
