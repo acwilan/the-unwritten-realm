@@ -681,7 +681,21 @@ async def review(run_dir: str | Path, *, critic: str = "rule-based", critic_mode
         evaluator = LLMCritic(provider, context_limit=context_limit)
     else:
         evaluator = RuleBasedCritic()
-    findings = [f.to_dict() for f in await evaluator.evaluate(run)]
+    try:
+        findings = [f.to_dict() for f in await evaluator.evaluate(run)]
+    except Exception as exc:  # noqa: BLE001 - review must not crash on critic failures
+        findings = [{
+            "title": "Critic evaluation failed",
+            "category": "technical_reliability",
+            "severity": "info",
+            "confidence": 1.0,
+            "kind": "agent_limitation",
+            "turn_ids": [],
+            "evidence": [str(exc)],
+            "expected": "The critic should evaluate the transcript.",
+            "observed": f"The critic raised {type(exc).__name__}: {exc}",
+            "suggestion": "Review the transcript manually or fix the critic provider.",
+        }]
     metrics = compute_metrics(run, findings)
     manifest = run.manifest
     manifest["metrics"] = metrics

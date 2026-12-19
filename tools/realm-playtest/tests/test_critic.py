@@ -37,12 +37,12 @@ class TestFindingValidation(unittest.TestCase):
         }, known_turn_ids={"t1"})
         self.assertEqual(finding.title, "Repetitive narration")
 
-    def test_rejects_unknown_turn_id(self):
-        with self.assertRaises(ValueError):
-            validate_finding({
-                "title": "x", "category": "technical_reliability", "severity": "low",
-                "turn_ids": ["missing"],
-            }, known_turn_ids={"t1"})
+    def test_filters_unknown_turn_ids(self):
+        finding = validate_finding({
+            "title": "x", "category": "technical_reliability", "severity": "low",
+            "turn_ids": ["t1", "missing"],
+        }, known_turn_ids={"t1"})
+        self.assertEqual(finding.turn_ids, ["t1"])
 
     def test_rejects_unknown_category(self):
         with self.assertRaises(ValueError):
@@ -54,6 +54,15 @@ class TestFindingValidation(unittest.TestCase):
             known_turn_ids=set(),
         )
         self.assertEqual(len(findings), 1)
+
+    def test_parse_findings_skips_invalid_items(self):
+        findings = parse_findings(
+            '[{"title": "ok", "category": "technical_reliability", "severity": "low"},'
+            ' {"title": "bad", "category": "bogus", "severity": "low"}]',
+            known_turn_ids=set(),
+        )
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].title, "ok")
 
 
 class TestRuleBasedCritic(unittest.IsolatedAsyncioTestCase):

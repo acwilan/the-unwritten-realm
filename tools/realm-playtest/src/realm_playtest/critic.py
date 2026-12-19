@@ -10,6 +10,7 @@ playtesting agent.
 from __future__ import annotations
 
 import json
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
@@ -87,9 +88,9 @@ def validate_finding(data: dict[str, Any], *, known_turn_ids: set[str] | None = 
 
     turn_ids = [str(t) for t in (data.get("turn_ids") or [])]
     if known_turn_ids is not None:
-        unknown = [t for t in turn_ids if t not in known_turn_ids]
-        if unknown:
-            raise ValueError(f"finding references unknown turn ids: {unknown}")
+        # Validate references against the transcript: silently drop any turn id
+        # the model invented rather than failing the whole review.
+        turn_ids = [t for t in turn_ids if t in known_turn_ids]
     evidence = [str(e) for e in (data.get("evidence") or []) if str(e).strip()]
     return Finding(
         title=title,
@@ -108,9 +109,7 @@ def validate_finding(data: dict[str, Any], *, known_turn_ids: set[str] | None = 
 
 def parse_findings(text: str, *, known_turn_ids: set[str] | None = None) -> list[Finding]:
     """Parse a provider response into a validated list of findings."""
-    from .agent import _extract_json_object
-
-    candidate = _extract_json_object(text)
+    candidate = _extract_json_value(text)
     if candidate is None:
         raise ValueError("critic response contained no JSON")
     try:
@@ -121,7 +120,53 @@ def parse_findings(text: str, *, known_turn_ids: set[str] | None = None) -> list
         data = data["findings"]
     if not isinstance(data, list):
         raise ValueError("critic response was not a list of findings")
-    return [validate_finding(item, known_turn_ids=known_turn_ids) for item in data if isinstance(item, dict)]
+    findings: list[Finding] = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        try:
+            findings.append(validate_finding(item, known_turn_ids=known_turn_ids))
+        except ValueError:
+            # Skip a malformed finding instead of discarding the whole batch.
+            continue
+    return findings
+
+
+def _extract_json_value(text: str) -> str | None:
+    """Return the first balanced JSON object or array found in ``text``."""
+    stripped = text.strip()
+    if stripped.startswith("```"):
+        stripped = re.sub(r"^```[a-zA-Z]*\s*", "", stripped)
+        stripped = re.sub(r"\s*```$", "", stripped)
+    start_obj = stripped.find("{")
+    start_arr = stripped.find("[")
+    if start_obj == -1 and start_arr == -1:
+        return None
+    if start_arr != -1 and (start_obj == -1 or start_arr < start_obj):
+        start, open_ch, close_ch = start_arr, "[", "]"
+    else:
+        start, open_ch, close_ch = start_obj, "{", "}"
+    depth = 0
+    in_string = False
+    escaped = False
+    for index in range(start, len(stripped)):
+        char = stripped[index]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char == open_ch:
+            depth += 1
+        elif char == close_ch:
+            depth -= 1
+            if depth == 0:
+                return stripped[start : index + 1]
+    return None
 
 
 class Critic(ABC):
@@ -170,16 +215,19 @@ class LLMCritic(Critic):
 
 Assess the recorded session transcript and produce evidence-based improvement
 findings. Every claim must be backed by text actually present in the transcript.
-Quote short, verbatim evidence for each finding. Reference only turn IDs that
-appear in the transcript. You have NOT inspected any source code; do not claim
-otherwise.
+Quote short, verbatim evidence for each finding. You have NOT inspected any
+source code; do not claim otherwise.
+
+Turn IDs are UUID strings that appear in the transcript, for example
+"98C4A95D-D0A1-486B-976E-7E3428B1939A". Copy them exactly. If you cannot point
+at a precise turn UUID, use an empty "turn_ids" list rather than inventing one.
 
 Categories: """ + ", ".join(CATEGORIES) + """
 Kinds: """ + ", ".join(KINDS) + """
 Severities: """ + ", ".join(SEVERITIES) + """
 
 Respond with a single JSON object in this shape:
-{"findings": [{"title": "...", "category": "...", "severity": "...", "confidence": 0.0-1.0, "kind": "...", "turn_ids": ["..."], "evidence": ["verbatim quote"], "expected": "...", "observed": "...", "suggestion": "...", "reproduction": "optional"}]}
+{"findings": [{"title": "...", "category": "...", "severity": "...", "confidence": 0.0-1.0, "kind": "...", "turn_ids": ["<uuid>"], "evidence": ["verbatim quote"], "expected": "...", "observed": "...", "suggestion": "...", "reproduction": "optional"}]}
 
 If there is nothing notable, return {"findings": []}. Do not invent evidence."""
         user = "Transcript (JSON lines):\n" + transcript_json
