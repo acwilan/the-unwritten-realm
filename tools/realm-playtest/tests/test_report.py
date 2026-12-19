@@ -3,7 +3,7 @@
 import unittest
 from pathlib import Path
 
-from realm_playtest.report import RunData, compute_metrics, render_report
+from realm_playtest.report import RunData, compute_metrics, render_report, render_storyboard
 
 
 def run_with(session_events, player_events=None, manifest=None):
@@ -72,6 +72,33 @@ class TestRenderReport(unittest.TestCase):
         markdown = render_report(manifest, metrics, findings)
         self.assertIn("Repetitive narration", markdown)
         self.assertIn("bell-beneath-the-inn", markdown)
+
+
+class TestStoryboard(unittest.TestCase):
+    def test_renders_inputs_and_dm_outputs_per_turn(self):
+        run = run_with([
+            {"type": "action_submitted", "player": "explorer", "text": "I inspect the hearth.",
+             "goal": "Find clues"},
+            {"type": "turn_resolved", "player": "explorer", "turn_id": "T1", "text": "I inspect the hearth."},
+            {"type": "narration", "turn_id": "T1", "text": "The hearth is cold."},
+            {"type": "dice_outcome", "turn_id": "T1", "reason": "Insight", "expression": "1d20",
+             "dice": [11], "modifier": 0, "total": 11},
+        ])
+        storyboard = render_storyboard(run)
+        self.assertIn("Turn 1 — explorer", storyboard)
+        self.assertIn("**Action:** I inspect the hearth.", storyboard)
+        self.assertIn("**Goal:** Find clues", storyboard)
+        self.assertIn("**DM:** The hearth is cold.", storyboard)
+        self.assertIn("**Dice:**", storyboard)
+
+    def test_opening_narration_rendered_first(self):
+        run = run_with([
+            {"type": "narration", "turn_id": None, "text": "A bell rings below."},
+            {"type": "turn_resolved", "player": "explorer", "turn_id": "T1", "text": "I look."},
+        ])
+        storyboard = render_storyboard(run)
+        self.assertIn("## Opening", storyboard)
+        self.assertIn("> A bell rings below.", storyboard)
 
 
 if __name__ == "__main__":

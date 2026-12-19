@@ -199,6 +199,71 @@ def render_report(manifest: dict[str, Any], metrics: dict[str, Any], findings: l
     return "\n".join(lines)
 
 
+def render_storyboard(run: RunData) -> str:
+    """Render the session as a turn-by-turn storyboard of inputs and outputs.
+
+    Each committed turn shows the player's submitted action (input) followed by
+    the dungeon master's narration and dice outcomes (output) for that turn.
+    """
+    turns = [e for e in run.session_events if e.get("type") == "turn_resolved"]
+
+    goals: dict[tuple[str, str], str] = {}
+    for event in run.session_events:
+        if event.get("type") == "action_submitted":
+            goals[(str(event.get("player")), str(event.get("text")))] = str(event.get("goal") or "")
+
+    narration_by_turn: dict[str, list[str]] = {}
+    dice_by_turn: dict[str, list[dict[str, Any]]] = {}
+    opening: list[str] = []
+    for event in run.session_events:
+        if event.get("type") == "narration":
+            text = str(event.get("text") or "")
+            turn_id = str(event["turn_id"]) if event.get("turn_id") else ""
+            if turn_id:
+                narration_by_turn.setdefault(turn_id, []).append(text)
+            elif text:
+                opening.append(text)
+        elif event.get("type") == "dice_outcome":
+            turn_id = str(event["turn_id"]) if event.get("turn_id") else ""
+            if turn_id:
+                dice_by_turn.setdefault(turn_id, []).append(event)
+
+    lines: list[str] = ["# Storyboard", ""]
+    if opening:
+        lines.append("## Opening")
+        lines.append("")
+        for text in opening:
+            lines.append(f"> {text}")
+        lines.append("")
+
+    for index, turn in enumerate(turns, start=1):
+        player = str(turn.get("player") or "?")
+        action = str(turn.get("text") or "")
+        turn_id = str(turn.get("turn_id") or "")
+        goal = goals.get((player, action), "")
+
+        lines.append(f"## Turn {index} — {player}")
+        lines.append("")
+        lines.append(f"**Action:** {action}")
+        if goal:
+            lines.append(f"**Goal:** {goal}")
+        for text in narration_by_turn.get(turn_id, []):
+            lines.append(f"**DM:** {text}")
+        for dice in dice_by_turn.get(turn_id, []):
+            reason = dice.get("reason") or "Roll"
+            expression = dice.get("expression")
+            values = dice.get("dice") or []
+            modifier = dice.get("modifier") or 0
+            total = dice.get("total")
+            detail = f"{reason}: {values} + {modifier} = {total}"
+            if expression:
+                detail = f"{expression} → {detail}"
+            lines.append(f"**Dice:** {detail}")
+        lines.append("")
+
+    return "\n".join(lines)
+
+
 def _count(events: list[dict[str, Any]], event_type: str) -> int:
     return sum(1 for e in events if e.get("type") == event_type)
 

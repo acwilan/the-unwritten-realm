@@ -65,6 +65,12 @@ def _build_review_parser(subparsers: argparse._SubParsersAction) -> None:
     parser.set_defaults(func=_review_command)
 
 
+def _build_storyboard_parser(subparsers: argparse._SubParsersAction) -> None:
+    parser = subparsers.add_parser("storyboard", help="render a run as a storyboard")
+    parser.add_argument("run_dir")
+    parser.set_defaults(func=_storyboard_command)
+
+
 def _run_command(args: argparse.Namespace) -> int:
     players = [p.strip() for p in args.players.split(",") if p.strip()]
     if not players:
@@ -127,12 +133,25 @@ def _review_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def _storyboard_command(args: argparse.Namespace) -> int:
+    from pathlib import Path
+
+    from .report import load_run, render_storyboard
+
+    run_dir = Path(args.run_dir)
+    text = render_storyboard(load_run(run_dir))
+    (run_dir / "storyboard.md").write_text(text, encoding="utf-8")
+    print(text)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="realm-playtest",
                                      description="Autonomous AI playtesting for The Unwritten Realm")
     subparsers = parser.add_subparsers(dest="command", required=True)
     _build_run_parser(subparsers)
     _build_review_parser(subparsers)
+    _build_storyboard_parser(subparsers)
     return parser
 
 
