@@ -329,7 +329,10 @@ final class PlayerSession {
                 if !location.landmarks.isEmpty { writeLine("Landmarks: \(location.landmarks.joined(separator: ", "))") }
                 lastLocation = location.id
             }
-            if !location.paths.isEmpty { writeLine("Paths: \(location.paths.map(\.name).joined(separator: ", "))") }
+            if !location.paths.isEmpty {
+                writeLine("Paths: \(location.paths.map(\.name).joined(separator: ", "))")
+                writeLine("To travel, name one of these paths in your action.")
+            }
         }
         if let character = view.characters.first(where: { $0.id == view.characterID }) {
             writeLine("\(character.name) · health \(character.health)/\(character.maxHealth)")

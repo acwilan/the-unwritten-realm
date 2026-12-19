@@ -85,6 +85,7 @@
 "HP %@/%@" = "HP %@/%@";
 "Choose" = "Choose";
 "Exits: %@" = "Exits: %@";
+"To travel, name one of these places in your action." = "To travel, name one of these places in your action.";
 "Initiative · Round %@" = "Initiative · Round %@";
 "What does the party do?" = "What does the party do?";
 "%@ requested to join." = "%@ requested to join.";

@@ -135,6 +135,8 @@ struct ContentView: View {
                             if !location.exits.isEmpty {
                                 Text(AppLocalization.format("Paths: %@", language: language, location.exits.compactMap { campaign.locations[$0]?.name }.joined(separator: " · ")))
                                     .font(.caption).foregroundStyle(.secondary).padding(.horizontal)
+                                Text(AppLocalization.string("To travel, name one of these places in your action.", language: language))
+                                    .font(.caption).foregroundStyle(.secondary).padding(.horizontal)
                             }
                         }
                         ForEach(campaign.recentTurns) { entry in

@@ -85,6 +85,7 @@
 "HP %@/%@" = "PV %@/%@";
 "Choose" = "Choisir";
 "Exits: %@" = "Sorties : %@";
+"To travel, name one of these places in your action." = "Pour voyager, nommez l'un de ces lieux dans votre action.";
 "Initiative · Round %@" = "Initiative · Tour %@";
 "What does the party do?" = "Que fait le groupe ?";
 "%@ requested to join." = "%@ demande à rejoindre la partie.";

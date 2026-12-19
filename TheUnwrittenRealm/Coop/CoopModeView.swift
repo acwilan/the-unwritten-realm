@@ -160,7 +160,12 @@ public struct CoopModeView: View {
                         Label(AppLocalization.format("Difficulty · %@", language: language, projection.difficulty.localizedDisplayName(in: language)), systemImage: "dial.medium")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.indigo)
-                        if !scene.exits.isEmpty { Text(AppLocalization.format("Exits: %@", language: language, scene.exits.map { projection.world.scenes[$0]?.name ?? $0 }.joined(separator: " · "))).font(.caption).foregroundStyle(.secondary) }
+                        if !scene.exits.isEmpty {
+                            Text(AppLocalization.format("Exits: %@", language: language, scene.exits.map { projection.world.scenes[$0]?.name ?? $0 }.joined(separator: " · ")))
+                                .font(.caption).foregroundStyle(.secondary)
+                            Text(AppLocalization.string("To travel, name one of these places in your action.", language: language))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                         if let encounter = projection.encounter {
                             VStack(alignment: .leading, spacing: 4) {
                                 Label(AppLocalization.format("Initiative · Round %@", language: language, String(encounter.round)), systemImage: "timer")
