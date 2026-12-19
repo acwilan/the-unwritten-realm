@@ -38,6 +38,23 @@ class TestMetrics(unittest.TestCase):
         metrics = compute_metrics(run)
         self.assertEqual(metrics["locations_visited"], ["inn", "cellar"])
 
+    def test_progression_summary(self):
+        run = run_with(
+            [],
+            player_events={
+                "explorer": [
+                    {"type": "projection", "location": {"id": "inn", "name": "Inn"}},
+                    {"type": "projection", "location": {"id": "cellar", "name": "Cellar"}},
+                ],
+                "roleplayer": [
+                    {"type": "projection", "location": {"id": "inn", "name": "Inn"}},
+                ],
+            },
+        )
+        summary = run.progression_summary()
+        self.assertIn("explorer: Inn -> Cellar", summary)
+        self.assertIn("roleplayer: Inn", summary)
+
     def test_unique_and_repeated_actions(self):
         run = run_with([
             {"type": "action_submitted", "text": "inspect the bell"},

@@ -66,6 +66,21 @@ class RunData:
                     locations.append(str(location_id))
         return locations
 
+    def progression_summary(self) -> str:
+        """Return a compact per-player authoritative-location timeline."""
+        lines: list[str] = []
+        for name in sorted(self.player_events):
+            locations: list[str] = []
+            for event in self.player_events[name]:
+                if event.get("type") != "projection":
+                    continue
+                location = event.get("location") or {}
+                label = location.get("name") or location.get("id")
+                if label and (not locations or locations[-1] != str(label)):
+                    locations.append(str(label))
+            lines.append(f"  {name}: " + (" -> ".join(locations) if locations else "(no location data)"))
+        return "\n".join(lines) if lines else "  (no location data)"
+
     def submitted_actions(self) -> list[dict[str, Any]]:
         return [e for e in self.session_events if e.get("type") == "action_submitted"]
 

@@ -222,6 +222,11 @@ Turn IDs are UUID strings that appear in the transcript, for example
 "98C4A95D-D0A1-486B-976E-7E3428B1939A". Copy them exactly. If you cannot point
 at a precise turn UUID, use an empty "turn_ids" list rather than inventing one.
 
+Pay particular attention to the authoritative scene progression at the end of
+the prompt: if a player describes moving to a new area but the authoritative
+scene never changes across many turns, flag it as a progression, pacing, or
+discoverability issue.
+
 Categories: """ + ", ".join(CATEGORIES) + """
 Kinds: """ + ", ".join(KINDS) + """
 Severities: """ + ", ".join(SEVERITIES) + """
@@ -230,7 +235,12 @@ Respond with a single JSON object in this shape:
 {"findings": [{"title": "...", "category": "...", "severity": "...", "confidence": 0.0-1.0, "kind": "...", "turn_ids": ["<uuid>"], "evidence": ["verbatim quote"], "expected": "...", "observed": "...", "suggestion": "...", "reproduction": "optional"}]}
 
 If there is nothing notable, return {"findings": []}. Do not invent evidence."""
-        user = "Transcript (JSON lines):\n" + transcript_json
+        user = (
+            "Transcript (JSON lines):\n"
+            + transcript_json
+            + "\n\nAuthoritative scene progression (per player, over time):\n"
+            + run.progression_summary()
+        )
         return [Message(role="system", content=system), Message(role="user", content=user)]
 
 
