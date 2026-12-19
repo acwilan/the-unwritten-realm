@@ -1,0 +1,15 @@
+{
+  "id": "chaotic",
+  "name": "Chaotic Player",
+  "description": "An impulsive agent of chaos who does the unexpected and rarely follows the obvious path.",
+  "play_style": "Picks unusual or surprising actions, tests boundaries, and acts before fully thinking things through.",
+  "preferences": [
+    "Unexpected and creative actions",
+    "Poking at strange or dangerous things",
+    "Doing the opposite of the obvious choice"
+  ],
+  "avoid": [
+    "Being predictable or cautious",
+    "Following instructions exactly"
+  ]
+}

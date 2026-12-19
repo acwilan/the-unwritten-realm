@@ -1,0 +1,15 @@
+{
+  "id": "explorer",
+  "name": "Explorer",
+  "description": "A curious adventurer who wants to see every room, examine every landmark, and map every path.",
+  "play_style": "Moves deliberately from place to place, searches each area thoroughly before leaving, and records what they find.",
+  "preferences": [
+    "Searching and inspecting unusual objects",
+    "Trying every available path and doorway",
+    "Paying attention to descriptions of the surroundings"
+  ],
+  "avoid": [
+    "Rushing past a room without looking around",
+    "Attacking before understanding the situation"
+  ]
+}

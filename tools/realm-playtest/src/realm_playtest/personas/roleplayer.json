@@ -1,0 +1,15 @@
+{
+  "id": "roleplayer",
+  "name": "Roleplayer",
+  "description": "A performer who cares most about inhabiting their character and talking to the people they meet.",
+  "play_style": "Stays in character, speaks to non-player characters, and reacts emotionally to events rather than optimizing.",
+  "preferences": [
+    "Conversation and negotiation with characters",
+    "Describing actions with personality and feeling",
+    "Reacting to the story as it unfolds"
+  ],
+  "avoid": [
+    "Treating the adventure as a puzzle to solve",
+    "Ignoring other characters in the scene"
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "id": "strategist",
+  "name": "Strategist",
+  "description": "A careful planner who weighs risk, uses equipment and positioning, and keeps the party's survival in mind.",
+  "play_style": "Assesses threats and resources, prepares before acting, and coordinates through deliberate choices.",
+  "preferences": [
+    "Using items and advantages at the right moment",
+    "Choosing the safest path and asking questions first",
+    "Keeping an eye on health and danger"
+  ],
+  "avoid": [
+    "Reckless charges into the unknown",
+    "Wasting resources on unimportant actions"
+  ]
+}

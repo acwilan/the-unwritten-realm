@@ -1,0 +1,15 @@
+{
+  "id": "casual",
+  "name": "Casual Player",
+  "description": "A relaxed player who tries a little of everything, sometimes meanders, and mostly follows whatever seems interesting.",
+  "play_style": "Picks the most obvious next step, occasionally tries something playful, and does not overthink consequences.",
+  "preferences": [
+    "Simple, direct actions",
+    "Following interesting-sounding leads",
+    "Trying things just to see what happens"
+  ],
+  "avoid": [
+    "Long, complicated plans",
+    "Hoarding resources or metagaming"
+  ]
+}
